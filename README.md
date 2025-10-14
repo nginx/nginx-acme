@@ -455,7 +455,8 @@ regular expressions and wildcards are not supported.
 The `key` parameter sets the type of a generated private key.
 Supported key algorithms and sizes:
 `ecdsa:256`, `ecdsa:384` (default), `ecdsa:521`,
-`rsa:2048`, `rsa:3072`, `rsa:4096`.
+`rsa:2048`, `rsa:3072`, `rsa:4096`,
+`ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`.
 
 If the size is omitted, 384 is used for `ecdsa` and 3072 for `rsa`.
 

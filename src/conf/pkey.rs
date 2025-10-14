@@ -12,6 +12,7 @@ use thiserror::Error;
 pub enum PrivateKey {
     Ecdsa(u32),
     Rsa(u32),
+    MlDsa(crate::ossl::MlDsaParams),
     File(ngx_str_t),
     Unset,
 }
@@ -28,6 +29,8 @@ pub enum PKeyParseError {
     Bits,
     #[error("unsupported curve")]
     Curve,
+    #[error("unsupported key type")]
+    Type,
     #[error("invalid UTF-8 in key name")]
     Utf8(#[from] core::str::Utf8Error),
 }
@@ -45,6 +48,15 @@ impl TryFrom<ngx_str_t> for PrivateKey {
 
     fn try_from(value: ngx_str_t) -> Result<Self, Self::Error> {
         let bytes = value.as_bytes();
+
+        if let Some(params) = crate::ossl::MlDsaParams::from_str(bytes) {
+            return if cfg!(ossl_mldsa) {
+                Ok(PrivateKey::MlDsa(params))
+            } else {
+                Err(PKeyParseError::Type)
+            };
+        }
+
         let split = if let Some(idx) = bytes.iter().position(|x| *x == b':') {
             (&bytes[..idx], Some(&bytes[idx + 1..]))
         } else {
@@ -89,6 +101,8 @@ impl PrivateKey {
                 let rsa = openssl::rsa::Rsa::generate(*bits)?;
                 Ok(PKey::from_rsa(rsa)?)
             }
+            #[cfg(ossl_mldsa)]
+            PrivateKey::MlDsa(params) => Ok(params.generate()?),
             _ => Err(PKeyGenError::Invalid),
         }
     }

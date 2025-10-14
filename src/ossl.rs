@@ -11,6 +11,76 @@ use openssl::pkey::{Id, PKeyRef, Private};
 use openssl::x509::X509Ref;
 use openssl_foreign_types::ForeignTypeRef;
 
+#[derive(Clone, Debug, Hash, Eq, PartialEq, Ord, PartialOrd)]
+pub enum MlDsaParams {
+    MlDsa44,
+    MlDsa65,
+    MlDsa87,
+}
+
+impl MlDsaParams {
+    pub fn from_str(value: &[u8]) -> Option<Self> {
+        match value {
+            b"ml-dsa-44" => Some(Self::MlDsa44),
+            b"ml-dsa-65" => Some(Self::MlDsa65),
+            b"ml-dsa-87" => Some(Self::MlDsa87),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(ossl_mldsa)]
+impl MlDsaParams {
+    #[cfg(openssl = "awslc")]
+    pub fn generate(&self) -> Result<openssl::pkey::PKey<Private>, ErrorStack> {
+        let pkey_id = openssl::pkey::Id::from_raw(openssl_sys::EVP_PKEY_PQDSA);
+        let nid = match self {
+            Self::MlDsa44 => openssl_sys::NID_MLDSA44,
+            Self::MlDsa65 => openssl_sys::NID_MLDSA65,
+            Self::MlDsa87 => openssl_sys::NID_MLDSA87,
+        };
+
+        let mut ctx = openssl::pkey_ctx::PkeyCtx::<()>::new_id(pkey_id)?;
+        ctx.keygen_init()?;
+        cvt(unsafe { openssl_sys::EVP_PKEY_CTX_pqdsa_set_params(ctx.as_ptr(), nid) })?;
+        ctx.keygen()
+    }
+
+    #[cfg(openssl = "boringssl")]
+    pub fn generate(&self) -> Result<openssl::pkey::PKey<Private>, ErrorStack> {
+        use openssl_foreign_types::ForeignType;
+
+        let alg = match self {
+            Self::MlDsa44 => unsafe { openssl_sys::EVP_pkey_ml_dsa_44() },
+            Self::MlDsa65 => unsafe { openssl_sys::EVP_pkey_ml_dsa_65() },
+            Self::MlDsa87 => unsafe { openssl_sys::EVP_pkey_ml_dsa_87() },
+        };
+
+        let pkey = cvt_mp(unsafe { openssl_sys::EVP_PKEY_generate_from_alg(alg) })?;
+        Ok(unsafe { openssl::pkey::PKey::<Private>::from_ptr(pkey) })
+    }
+
+    #[cfg(openssl = "openssl300")]
+    pub fn generate(&self) -> Result<openssl::pkey::PKey<Private>, ErrorStack> {
+        use openssl_foreign_types::ForeignType;
+
+        let name = match self {
+            Self::MlDsa44 => c"ML-DSA-44",
+            Self::MlDsa65 => c"ML-DSA-65",
+            Self::MlDsa87 => c"ML-DSA-87",
+        };
+
+        unsafe {
+            cvt_mp(openssl_sys::EVP_PKEY_Q_keygen(
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                name.as_ptr(),
+            ))
+            .map(|x| openssl::pkey::PKey::from_ptr(x))
+        }
+    }
+}
+
 /// Additional methods for the [X509Ref] type.
 pub trait X509RefExt {
     /// Checks the consistency of private key `pkey` with the public key in the certificate.
