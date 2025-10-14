@@ -15,6 +15,12 @@ Changes:
   Certificates that use the default key type or size will be reissued after the
   update, as a state file name has changed.
 
+Features:
+
+* ML-DSA certificate keys can now be generated for use with private CAs.
+  Public CAs such as Let's Encrypt intend to support post-quantum algorithms
+  only with Merkle Tree Certificates, which are not supported yet.
+
 Bugfixes:
 
 * Possible crash when the module was added during a configuration reload.

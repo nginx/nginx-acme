@@ -2,6 +2,7 @@
 //
 // This source code is licensed under the Apache License, Version 2.0 license found in the
 // LICENSE file in the root directory of this source tree.
+#![allow(clippy::unusual_byte_groupings)]
 
 use std::env;
 
@@ -72,13 +73,13 @@ fn detect_nginx_features() {
 /// Detects libssl implementation and version.
 fn detect_libssl_features() {
     // OpenSSL
-    let openssl_features = ["awslc", "boringssl", "libressl", "openssl", "openssl111"];
+    let openssl_features =
+        ["awslc", "boringssl", "libressl", "openssl", "openssl111", "openssl300"];
     let openssl_version = env::var("DEP_OPENSSL_VERSION_NUMBER").unwrap_or_default();
     let openssl_version = u64::from_str_radix(&openssl_version, 16).unwrap_or(0);
 
     println!("cargo::rustc-check-cfg=cfg(openssl, values(\"{}\"))", openssl_features.join("\",\""));
 
-    #[allow(clippy::unusual_byte_groupings)]
     let openssl = if env::var("DEP_OPENSSL_AWSLC").is_ok() {
         "awslc"
     } else if env::var("DEP_OPENSSL_BORINGSSL").is_ok() {
@@ -90,8 +91,39 @@ fn detect_libssl_features() {
             println!("cargo::rustc-cfg=openssl=\"openssl111\"");
         }
 
+        if openssl_version >= 0x03_00_00_00_0 {
+            println!("cargo::rustc-cfg=openssl=\"openssl300\"");
+        }
+
         "openssl"
     };
 
     println!("cargo::rustc-cfg=openssl=\"{openssl}\"");
+
+    /*
+     * Check whether one of the 3 incompatible ML-DSA key generation APIs is available
+     * and ML-DSA is supported in TLS.
+     *
+     * Use NGX_ACME_MLDSA=1|0 to override the library and version compatibility checks,
+     * for example, to disable ML-DSA support when building with older AWS-LC or BoringSSL.
+     */
+
+    println!("cargo::rerun-if-env-changed=NGX_ACME_MLDSA");
+    println!("cargo::rustc-check-cfg=cfg(ossl_mldsa)");
+
+    let mldsa = match env::var("NGX_ACME_MLDSA").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        Ok("") | Err(env::VarError::NotPresent) => {
+            // aws/aws-lc@v5.0.0 (2026-05-28),
+            // BORINGSSL_API_VERSION >= 41, or at least 4a3cda40 (2026-04-23)
+            matches!(openssl, "awslc" | "boringssl")
+                || (openssl == "openssl" && openssl_version >= 0x03_05_00_00_0)
+        }
+        _ => panic!("invalid NGX_ACME_MLDSA value, expected 0 or 1"),
+    };
+
+    if mldsa {
+        println!("cargo::rustc-cfg=ossl_mldsa");
+    }
 }
