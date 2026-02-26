@@ -36,6 +36,7 @@ mod acme;
 mod conf;
 mod jws;
 mod net;
+mod ossl;
 mod state;
 mod time;
 mod util;

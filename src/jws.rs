@@ -346,8 +346,11 @@ fn bn2bin<'a>(bn: &BigNumRef, out: &'a mut [u8]) -> &'a [u8] {
 
 /// [openssl] offers [BigNumRef::to_vec_padded()], but we want to avoid an extra allocation.
 pub fn bn2binpad<'a>(bn: &BigNumRef, out: &'a mut [u8]) -> Result<&'a [u8], ErrorStack> {
-    let n = unsafe { openssl_sys::BN_bn2binpad(bn.as_ptr(), out.as_mut_ptr(), out.len() as _) };
-    if n >= 0 { Ok(&out[..n as usize]) } else { Err(ErrorStack::get()) }
+    let n = crate::ossl::cvt_n(unsafe {
+        openssl_sys::BN_bn2binpad(bn.as_ptr(), out.as_mut_ptr(), out.len() as _)
+    })?;
+
+    Ok(&out[..n as usize])
 }
 
 fn hmac(
@@ -359,7 +362,7 @@ fn hmac(
     debug_assert!(out.len() >= digest.size());
 
     let mut len: core::ffi::c_uint = 0;
-    let p = unsafe {
+    crate::ossl::cvt_mp(unsafe {
         openssl_sys::HMAC(
             digest.as_ptr(),
             key.as_ptr().cast(),
@@ -369,7 +372,7 @@ fn hmac(
             out.as_mut_ptr(),
             &mut len,
         )
-    };
+    })?;
 
-    if p.is_null() { Err(ErrorStack::get()) } else { Ok(len as _) }
+    Ok(len as _)
 }
