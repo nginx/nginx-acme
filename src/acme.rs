@@ -681,6 +681,8 @@ pub fn make_certificate_request<A: Allocator>(
     pkey: &PKeyRef<Private>,
     set_common_name: bool,
 ) -> Result<X509Req, openssl::error::ErrorStack> {
+    use crate::ossl::X509ReqBuilderExt;
+
     let mut req = X509Req::builder()?;
 
     let mut x509_name = x509::X509NameBuilder::new()?;
@@ -712,7 +714,8 @@ pub fn make_certificate_request<A: Allocator>(
     req.add_extensions(&extensions)?;
 
     req.set_pubkey(pkey)?;
-    req.sign(pkey, openssl::hash::MessageDigest::sha256())?;
+    req.sign_with_default_digest(pkey)?;
+
     Ok(req.build())
 }
 
