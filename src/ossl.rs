@@ -27,10 +27,54 @@ impl MlDsaParams {
             _ => None,
         }
     }
+
+    #[cfg(not(ossl_mldsa))]
+    pub fn from_key(_pkey: &PKeyRef<Private>) -> Option<Self> {
+        None
+    }
 }
 
 #[cfg(ossl_mldsa)]
 impl MlDsaParams {
+    #[cfg(openssl = "awslc")]
+    pub fn from_key(pkey: &PKeyRef<Private>) -> Option<Self> {
+        if pkey.id().as_raw() != openssl_sys::EVP_PKEY_PQDSA {
+            return None;
+        }
+
+        match unsafe { openssl_sys::EVP_PKEY_pqdsa_get_type(pkey.as_ptr()) } {
+            openssl_sys::NID_MLDSA44 => Some(Self::MlDsa44),
+            openssl_sys::NID_MLDSA65 => Some(Self::MlDsa65),
+            openssl_sys::NID_MLDSA87 => Some(Self::MlDsa87),
+            _ => None,
+        }
+    }
+
+    #[cfg(openssl = "boringssl")]
+    pub fn from_key(pkey: &PKeyRef<Private>) -> Option<Self> {
+        match pkey.id().as_raw() {
+            openssl_sys::NID_ML_DSA_44 => Some(Self::MlDsa44),
+            openssl_sys::NID_ML_DSA_65 => Some(Self::MlDsa65),
+            openssl_sys::NID_ML_DSA_87 => Some(Self::MlDsa87),
+            _ => None,
+        }
+    }
+
+    #[cfg(openssl = "openssl300")]
+    pub fn from_key(pkey: &PKeyRef<Private>) -> Option<Self> {
+        use openssl::pkey::KeyType;
+
+        if pkey.is_a(KeyType::ML_DSA_44) {
+            Some(Self::MlDsa44)
+        } else if pkey.is_a(KeyType::ML_DSA_65) {
+            Some(Self::MlDsa65)
+        } else if pkey.is_a(KeyType::ML_DSA_87) {
+            Some(Self::MlDsa87)
+        } else {
+            None
+        }
+    }
+
     #[cfg(openssl = "awslc")]
     pub fn generate(&self) -> Result<openssl::pkey::PKey<Private>, ErrorStack> {
         let pkey_id = openssl::pkey::Id::from_raw(openssl_sys::EVP_PKEY_PQDSA);

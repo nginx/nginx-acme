@@ -17,6 +17,7 @@ Changes:
 
 Features:
 
+* ML-DSA-44/65/87 account keys are now supported.
 * ML-DSA certificate keys can now be generated for use with private CAs.
   Public CAs such as Let's Encrypt intend to support post-quantum algorithms
   only with Merkle Tree Certificates, which are not supported yet.
