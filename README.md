@@ -256,10 +256,14 @@ Accepted values:
 - `ecdsa`:`256`/`384`/`521` for `ES256`, `ES384` or `ES512` JSON Web Signature
   algorithms
 - `rsa`:`2048`/`3072`/`4096` for `RS256`.
+- `ml-dsa-44`/`ml-dsa-65`/`ml-dsa-87` for the corresponding JWS algorithms
+  defined in [RFC9964].
 - File path for an existing key, using one of the algorithms above.
 
 The generated account keys are preserved across reloads,
 but will be lost on restart unless [state_path](#state_path) is configured.
+
+[RFC9964]: https://datatracker.ietf.org/doc/html/rfc9964
 
 ### challenge
 

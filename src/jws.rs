@@ -16,6 +16,8 @@ use openssl_foreign_types::ForeignTypeRef;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use thiserror::Error;
 
+use crate::ossl::MlDsaParams;
+
 /// A JWS header, as defined in RFC 8555 Section 6.2.
 #[derive(Serialize)]
 struct JwsHeader<'a, Jwk: JsonWebKey> {
@@ -79,6 +81,9 @@ pub(crate) struct ShaWithRsaKey(PKey<Private>);
 pub(crate) struct ShaWithHmacKey<T>(T, u16)
 where
     T: AsRef<[u8]>;
+
+#[derive(Debug)]
+pub(crate) struct MlDsaKey(PKey<Private>, MlDsaParams);
 
 #[inline]
 pub fn base64url<T: AsRef<[u8]>>(buf: T) -> String {
@@ -331,6 +336,63 @@ where
 {
     pub fn new(key: T, bits: u16) -> Self {
         Self(key, bits)
+    }
+}
+
+impl Serialize for MlDsaKey {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        use serde::ser::Error;
+
+        let pubkey = self.0.raw_public_key().map_err(Error::custom)?;
+        let pubkey = base64url(&pubkey);
+
+        let mut map = serializer.serialize_map(Some(3))?;
+        // order is important for thumbprint generation (RFC7638)
+        map.serialize_entry("alg", self.alg())?;
+        map.serialize_entry("kty", "AKP")?;
+        map.serialize_entry("pub", &pubkey)?;
+        map.end()
+    }
+}
+
+impl JsonWebKey for MlDsaKey {
+    fn alg(&self) -> &str {
+        match self.1 {
+            MlDsaParams::MlDsa44 => "ML-DSA-44",
+            MlDsaParams::MlDsa65 => "ML-DSA-65",
+            MlDsaParams::MlDsa87 => "ML-DSA-87",
+        }
+    }
+
+    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut inbuf = Vec::with_capacity(header.len() + 1 + payload.len());
+
+        inbuf.extend_from_slice(header);
+        inbuf.push(b'.');
+        inbuf.extend_from_slice(payload);
+
+        let mut signer = openssl::sign::Signer::new_without_digest(&self.0)?;
+        let mut buf = vec![0u8; signer.len()?];
+
+        let len = signer.sign_oneshot(&mut buf, &inbuf)?;
+        buf.truncate(len);
+
+        Ok(buf)
+    }
+}
+
+impl TryFrom<&PKeyRef<Private>> for MlDsaKey {
+    type Error = NewKeyError;
+
+    fn try_from(pkey: &PKeyRef<Private>) -> Result<Self, Self::Error> {
+        if let Some(param) = MlDsaParams::from_key(pkey) {
+            Ok(Self(pkey.to_owned(), param))
+        } else {
+            Err(NewKeyError::Algorithm(pkey.id()))
+        }
     }
 }
 
