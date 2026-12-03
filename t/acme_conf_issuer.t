@@ -24,7 +24,7 @@ use Test::Nginx;
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
-my $t = Test::Nginx->new()->has(qw/http http_ssl/)->plan(8);
+my $t = Test::Nginx->new()->has(qw/http http_ssl/)->plan(9);
 
 use constant TEMPLATE_CONF => <<'EOF';
 
@@ -169,6 +169,19 @@ acme_issuer example {
     uri https://localhost:%%PORT_9000%%/dir;
     challenge bad-value;
     ssl_verify off;
+    state_path %%TESTDIR%%;
+}
+
+resolver 127.0.0.1:%%PORT_8980_UDP%%;
+
+EOF
+
+
+like(check($t, <<'EOF' ), qr/\[emerg].*trusted certificate/, 'bad ca');
+
+acme_issuer example {
+    uri https://localhost:%%PORT_9000%%/dir;
+    ssl_trusted_certificate no-such-file.pem;
     state_path %%TESTDIR%%;
 }
 

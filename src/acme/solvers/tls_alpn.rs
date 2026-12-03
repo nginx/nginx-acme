@@ -66,7 +66,7 @@ pub fn merge_srv_conf(cf: &mut ngx_conf_t) -> Result<(), Status> {
 }
 
 /// Registers tls-alpn-01 challenge handler.
-pub fn postconfiguration(_cf: &mut ngx_conf_t, amcf: &mut AcmeMainConfig) -> Result<(), Status> {
+pub fn postconfiguration(cf: &mut ngx_conf_t, amcf: &mut AcmeMainConfig) -> Result<(), Status> {
     use openssl_sys::SSL_CTX_set_cert_cb;
     #[cfg(not(openssl = "openssl"))]
     use openssl_sys::{SSL_CTX_set_alpn_select_cb, SSL_CTX_set_tlsext_servername_callback};
@@ -78,7 +78,7 @@ pub fn postconfiguration(_cf: &mut ngx_conf_t, amcf: &mut AcmeMainConfig) -> Res
 
     let amcfp: *mut c_void = ptr::from_mut(amcf).cast();
 
-    amcf.ssl.init(amcfp)?;
+    amcf.ssl.init(cf.log, amcfp)?;
 
     let ssl_ctx: *mut SSL_CTX = amcf.ssl.as_ref().ctx.cast();
 
