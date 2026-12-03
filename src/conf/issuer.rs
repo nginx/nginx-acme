@@ -310,13 +310,17 @@ impl Issuer {
             }
         }
 
+        let ngx_test_config = unsafe { nginx_sys::ngx_test_config } != 0;
+
         let state_dir = unsafe { StateDir::from_ptr(self.state_path) };
 
         if let Some(state_dir) = state_dir {
             let path = state_dir.full_path(ACCOUNT_KEY_FILE);
 
             if let Ok(pkey) = super::ssl::conf_read_private_key(cf, &path.to_string_lossy()) {
-                if std::fs::metadata(&path).is_ok_and(|fi| fi.mode() & 0o007 != 0) {
+                if !ngx_test_config
+                    && std::fs::metadata(&path).is_ok_and(|fi| fi.mode() & 0o007 != 0)
+                {
                     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
                 }
 
@@ -325,6 +329,10 @@ impl Issuer {
         }
 
         let pkey = self.account_key.generate()?;
+
+        if ngx_test_config {
+            return Ok(pkey);
+        }
 
         if let Some(state_dir) = state_dir {
             let path = state_dir.full_path(ACCOUNT_KEY_FILE);
