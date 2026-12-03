@@ -194,7 +194,6 @@ extern "C" fn cmd_add_issuer(
 ) -> *mut c_char {
     let cf = unsafe { cf.as_mut().expect("cf") };
     let amcf = unsafe { conf.cast::<AcmeMainConfig>().as_mut() }.expect("acme main config");
-    let alloc = cf.pool();
 
     // NGX_CONF_TAKE1 ensures that args contains 2 elements
     let args = cf.args();
@@ -203,7 +202,7 @@ extern "C" fn cmd_add_issuer(
         return NGX_CONF_DUPLICATE;
     }
 
-    let Ok(mut issuer) = Issuer::new_in(args[1], alloc) else {
+    let Ok(mut issuer) = Issuer::new(cf, args[1]) else {
         return NGX_CONF_ERROR;
     };
     let mut block_cf: ngx_conf_t = *cf;

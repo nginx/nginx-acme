@@ -95,7 +95,7 @@ pub enum IssuerError {
     Alloc(#[from] AllocError),
     #[error("ngx_ssl_create() failed")]
     Ssl,
-    #[error("trusted ceritificate configuration failed")]
+    #[error("trusted certificate configuration failed")]
     SslVerify,
     #[error("invalid UTF-8 sequence")]
     Utf8(#[from] str::Utf8Error),
@@ -104,9 +104,11 @@ pub enum IssuerError {
 }
 
 impl Issuer {
-    pub fn new_in(name: ngx_str_t, alloc: Pool) -> Result<Self, IssuerError> {
+    pub fn new(cf: &mut ngx_conf_t, name: ngx_str_t) -> Result<Self, IssuerError> {
+        let alloc = cf.pool();
+
         let mut ssl: Box<NgxSsl, Pool> = Box::try_new_in(Default::default(), alloc.clone())?;
-        ssl.init(ptr::null_mut()).map_err(|_| IssuerError::Ssl)?;
+        ssl.init(cf.log, ptr::null_mut()).map_err(|_| IssuerError::Ssl)?;
 
         Ok(Self {
             name,

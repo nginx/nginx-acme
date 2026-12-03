@@ -8,7 +8,7 @@ use core::ffi::{CStr, c_void};
 use core::mem;
 
 use nginx_sys::{
-    NGX_LOG_EMERG, ngx_conf_t, ngx_ssl_create, ngx_ssl_error, ngx_ssl_t,
+    NGX_LOG_EMERG, ngx_conf_t, ngx_log_t, ngx_ssl_create, ngx_ssl_error, ngx_ssl_t,
     ngx_ssl_trusted_certificate, ngx_str_t, ngx_uint_t,
 };
 use ngx::allocator::AllocError;
@@ -118,8 +118,10 @@ impl AsMut<ngx_ssl_t> for NgxSsl {
 }
 
 impl NgxSsl {
-    pub fn init(&mut self, data: *mut c_void) -> Result<(), Status> {
+    pub fn init(&mut self, log: *mut ngx_log_t, data: *mut c_void) -> Result<(), Status> {
         let protocols: ngx_uint_t = (nginx_sys::NGX_SSL_TLSv1_2 | nginx_sys::NGX_SSL_TLSv1_3) as _;
+
+        self.0.log = log;
 
         let rc = unsafe { ngx_ssl_create(&mut self.0, protocols, data) };
         if rc != Status::NGX_OK.0 {
