@@ -5,6 +5,15 @@
 Changes:
 
 * Minimum supported Rust version increased to 1.85.0.
+* The default account key type is now ECDSA P-384 (ES384).
+  ACME servers are only required to implement ES256 (RFC 8555, Section 6.2),
+  so new accounts may be rejected by servers that support no other algorithms.
+  Use `account_key ecdsa:256` to restore the previous default. Existing account
+  keys are not affected.
+* The default certificate key type is now ECDSA P-384. Omitting the key size
+  now selects 384 for `key=ecdsa` and 3072 for `key=rsa`.
+  Certificates that use the default key type or size will be reissued after the
+  update, as a state file name has changed.
 
 Bugfixes:
 
