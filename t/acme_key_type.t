@@ -164,10 +164,10 @@ $acme->wait_certificate('ecdsa521.example.test') or die "no certificate";
 $acme->wait_certificate('rsa.example.test') or die "no certificate";
 $acme->wait_certificate('rsa4096.example.test') or die "no certificate";
 
-is(get('default.example.test'), 'ecdsa256', 'default key alg and size');
-is(get('ecdsa.example.test'), 'ecdsa256', 'key=ecdsa (default size)');
+is(get('default.example.test'), 'ecdsa384', 'default key alg and size');
+is(get('ecdsa.example.test'), 'ecdsa384', 'key=ecdsa (default size)');
 is(get('ecdsa521.example.test'), 'ecdsa521', 'key=ecdsa:521');
-is(get('rsa.example.test'), 'rsa2048', 'key=rsa (default size)');
+is(get('rsa.example.test'), 'rsa3072', 'key=rsa (default size)');
 is(get('rsa4096.example.test'), 'rsa4096', 'key=rsa:4096');
 
 ###############################################################################
