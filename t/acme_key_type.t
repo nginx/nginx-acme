@@ -61,12 +61,29 @@ http {
 
     server {
         listen       127.0.0.1:8443 ssl;
+        server_name  default.example.test;
+
+        acme_certificate default;
+
+        ssl_certificate $acme_certificate;
+        ssl_certificate_key $acme_certificate_key;
+    }
+
+    server {
+        listen       127.0.0.1:8443 ssl;
         server_name  ecdsa.example.test;
 
-        acme_certificate default
-                         ecdsa.example.test
-                         example.test
-                         key=ecdsa;
+        acme_certificate default key=ecdsa;
+
+        ssl_certificate $acme_certificate;
+        ssl_certificate_key $acme_certificate_key;
+    }
+
+    server {
+        listen       127.0.0.1:8443 ssl;
+        server_name  ecdsa521.example.test;
+
+        acme_certificate default key=ecdsa:521;
 
         ssl_certificate $acme_certificate;
         ssl_certificate_key $acme_certificate_key;
@@ -76,10 +93,17 @@ http {
         listen       127.0.0.1:8443 ssl;
         server_name  rsa.example.test;
 
-        acme_certificate default
-                         rsa.example.test
-                         example.test
-                         key=rsa;
+        acme_certificate default key=rsa;
+
+        ssl_certificate $acme_certificate;
+        ssl_certificate_key $acme_certificate_key;
+    }
+
+    server {
+        listen       127.0.0.1:8443 ssl;
+        server_name  rsa4096.example.test;
+
+        acme_certificate default key=rsa:4096;
 
         ssl_certificate $acme_certificate;
         ssl_certificate_key $acme_certificate_key;
@@ -130,15 +154,21 @@ port(8980, socket => 1)->close();
 $t->run_daemon(\&Test::Nginx::ACME::acme_test_daemon, $t, $acme);
 $t->waitforsocket('127.0.0.1:' . $acme->port());
 
-$t->plan(2)->run();
+$t->plan(5)->run();
 
 ###############################################################################
 
+$acme->wait_certificate('default.example.test') or die "no certificate";
 $acme->wait_certificate('ecdsa.example.test') or die "no certificate";
+$acme->wait_certificate('ecdsa521.example.test') or die "no certificate";
 $acme->wait_certificate('rsa.example.test') or die "no certificate";
+$acme->wait_certificate('rsa4096.example.test') or die "no certificate";
 
-is(get('rsa.example.test'), 'rsaEncryption', 'RSA certificate');
-is(get('ecdsa.example.test'), 'id-ecPublicKey', 'ECDSA certificate');
+is(get('default.example.test'), 'ecdsa256', 'default key alg and size');
+is(get('ecdsa.example.test'), 'ecdsa256', 'key=ecdsa (default size)');
+is(get('ecdsa521.example.test'), 'ecdsa521', 'key=ecdsa:521');
+is(get('rsa.example.test'), 'rsa2048', 'key=rsa (default size)');
+is(get('rsa4096.example.test'), 'rsa4096', 'key=rsa:4096');
 
 ###############################################################################
 
@@ -151,8 +181,15 @@ sub get {
 sub x509_pubkey_alg {
 	my ($x509) = @_;
 
-	my $alg = Net::SSLeay::P_X509_get_pubkey_alg($x509);
-	return Net::SSLeay::OBJ_obj2txt($alg);
+	my $pkey = Net::SSLeay::X509_get_pubkey($x509);
+	my $alg = Net::SSLeay::OBJ_nid2sn(Net::SSLeay::EVP_PKEY_id($pkey));
+	my $bits = Net::SSLeay::EVP_PKEY_bits($pkey);
+	Net::SSLeay::EVP_PKEY_free($pkey);
+
+	return 'rsa' . $bits if $alg eq 'rsaEncryption';
+	return 'ecdsa' . $bits if $alg eq 'id-ecPublicKey';
+
+	return $alg . '-' . $bits;
 }
 
 ###############################################################################
