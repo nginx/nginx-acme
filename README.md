@@ -430,7 +430,8 @@ The shared memory zone will be used to store the issued certificates,
 keys and challenge data for all the configured certificate issuers.
 
 The default zone size is sufficient to hold approximately
-50 ECDSA prime256v1 keys or 35 RSA 2048 keys.
+25 ECDSA P-384 or 20 RSA 3072 certificates with typical chains
+(two or three intermediates).
 
 ### acme_certificate
 
