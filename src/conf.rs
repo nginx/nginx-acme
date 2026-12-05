@@ -14,7 +14,7 @@ use nginx_sys::{
 };
 use ngx::collections::Vec;
 use ngx::core::{NGX_CONF_ERROR, NGX_CONF_OK, Pool, Status};
-use ngx::http::{HttpModuleMainConf, HttpModuleServerConf};
+use ngx::http::{HttpModule, HttpModuleMainConf, HttpModuleServerConf};
 use ngx::{ngx_conf_log_error, ngx_string};
 
 use self::ext::NgxConfExt;
@@ -668,6 +668,10 @@ impl AcmeMainConfig {
             return None;
         }
 
+        if !module_is_loaded(old_cycle, super::HttpAcmeModule::module()) {
+            return None;
+        }
+
         super::HttpAcmeModule::main_conf(old_cycle)
     }
 
@@ -764,6 +768,28 @@ impl ngx::http::Merge for AcmeServerConfig {
 }
 
 /* Utility functions */
+
+/// Checks if module is loaded in the specified cycle.
+fn module_is_loaded(cycle: &nginx_sys::ngx_cycle_t, module: &nginx_sys::ngx_module_t) -> bool {
+    let mut m = cycle.modules;
+    if m.is_null() {
+        return false;
+    }
+
+    // SAFETY: cycle.modules is an array of valid, properly aligned ngx_module_t pointers
+    // terminated by NULL.
+    unsafe {
+        while !(*m).is_null() {
+            if ptr::eq(*m, module) {
+                return true;
+            }
+
+            m = m.add(1);
+        }
+    }
+
+    false
+}
 
 fn conf_check_nargs(cmd: &ngx_command_t, nargs: ngx_uint_t) -> bool {
     const ARGUMENT_NUMBER: [usize; 8] = [

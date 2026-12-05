@@ -5,7 +5,7 @@
 # This source code is licensed under the Apache License, Version 2.0 license
 # found in the LICENSE file in the root directory of this source tree.
 
-# Tests for ACME client: state recovery after reload.
+# Tests for ACME client: loading, unloading and state recovery.
 
 ###############################################################################
 
@@ -29,7 +29,7 @@ select STDOUT; $| = 1;
 my $t = Test::Nginx->new()->has(qw/http http_ssl socket_ssl/)
 	->has_daemon('openssl');
 
-$t->write_file_expand('nginx.conf', <<'EOF');
+$t->write_file_expand('nginx-acme.conf', <<'EOF');
 
 %%TEST_GLOBALS%%
 
@@ -52,10 +52,6 @@ http {
 
     server {
         listen       127.0.0.1:8080;
-        server_name  example.test;
-    }
-
-    server {
         listen       127.0.0.1:8443 ssl;
         server_name  example.test;
 
@@ -63,6 +59,33 @@ http {
 
         ssl_certificate $acme_certificate;
         ssl_certificate_key $acme_certificate_key;
+    }
+}
+
+EOF
+
+# Minimal config without acme configuration and the module.
+
+my $globals = $t->test_globals();
+$globals =~ s/\bload_module\s+[^;]*(?:libnginx_acme|_acme_module)\.[^;]*;//;
+
+$t->write_file_expand('nginx-initial.conf', <<EOF);
+
+$globals
+
+daemon off;
+
+events {
+}
+
+http {
+    %%TEST_GLOBALS_HTTP%%
+
+    resolver 127.0.0.1:%%PORT_8980_UDP%%;
+
+    server {
+        listen       127.0.0.1:8080;
+        server_name  example.test;
     }
 }
 
@@ -110,18 +133,50 @@ port(8980, socket => 1)->close();
 $t->run_daemon(\&Test::Nginx::ACME::acme_test_daemon, $t, $acme);
 $t->waitforsocket('127.0.0.1:' . $acme->port());
 
+$t->write_file('nginx.conf', $t->read_file('nginx-initial.conf'));
 $t->write_file('index.html', 'SUCCESS');
-$t->plan(3)->run();
+$t->plan(9)->run();
 
 ###############################################################################
 
-$acme->wait_certificate('example.test') or die "no certificate";
+$t->write_file('nginx.conf', $t->read_file('nginx-acme.conf'));
+ok(reload($t, 1), 'enable module - 1');
+
+my ($cert) = $acme->wait_certificate('example.test') or die "no certificate";
 
 like(get('example.test'), qr/SUCCESS/, 'request - 1');
 
-ok(reload($t), 'reload');
+# Rename the cache files. On reload, certificate will be restored from the zone
+# and account key from the previous cycle.
+
+rename("$d/account.key", "$d/account.key_moved");
+# requires noreuse zone inheritance
+rename($cert, $cert . '_moved') if $t->has_version('1.27.3');
+
+ok(reload($t, 2), 'reload');
+ok(!-f "$d/account.key", 'account key reused');
 
 like(get('example.test'), qr/SUCCESS/, 'request - 2');
+
+# Disable the module.
+# Static builds can't actually unload the module. However, this doesn't affect
+# the test result.
+
+$t->write_file('nginx.conf', $t->read_file('nginx-initial.conf'));
+ok(reload($t, 3), 'disable module');
+
+is(get('example.test'), undef, 'no ssl listener');
+
+# Enable (and load) the module again. The data will be restored from the cache
+# directory.
+
+rename("$d/account.key_moved", "$d/account.key");
+rename($cert . '_moved', $cert) if $t->has_version('1.27.3');
+
+$t->write_file('nginx.conf', $t->read_file('nginx-acme.conf'));
+ok(reload($t, 4), 'enable module - 2');
+
+like(get('example.test'), qr/SUCCESS/, 'request - 3');
 
 ###############################################################################
 
@@ -137,12 +192,13 @@ sub get {
 }
 
 sub reload {
-	my ($t) = @_;
+	my ($t, $exp) = @_;
 
 	$t->reload();
 
 	for (1 .. 30) {
-		return 1 if $t->read_file('error.log') =~ /exited with code/;
+		my @count = $t->read_file('error.log') =~ /exited with code/g;
+		return 1 if @count == $exp;
 		select undef, undef, undef, 0.2;
 	}
 }
