@@ -69,11 +69,6 @@ pub struct NewCertificateOutput {
 pub struct AuthorizationContext<'a> {
     /// Account key thumbprint.
     pub thumbprint: &'a [u8],
-    /// A private key generated for the new certificate request.
-    ///
-    /// This is used in tls-alpn-01 challenge to avoid generating a new key on each verification
-    /// attempt.
-    pub pkey: &'a PKeyRef<Private>,
 }
 
 pub struct AcmeClient<'a, Http>
@@ -470,9 +465,7 @@ where
             }
         }
 
-        let pkey = req.key.generate()?;
-
-        let order = AuthorizationContext { thumbprint: self.key.thumbprint(), pkey: &pkey };
+        let order = AuthorizationContext { thumbprint: self.key.thumbprint() };
 
         for (url, authorization) in pending_authorizations {
             self.do_authorization(&order, url, authorization).await?;
@@ -487,6 +480,8 @@ where
             }
             return Err(NewCertificateError::OrderStatus(order.status));
         }
+
+        let pkey = req.key.generate()?;
 
         let csr = make_certificate_request(req, &pkey, self.issuer.common_name_in_csr != 0)
             .and_then(|x| x.to_der())

@@ -28,7 +28,6 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 use core::ptr;
 
 use nginx_sys::{ngx_conf_t, ngx_connection_t, ngx_str_t};
-use ngx::allocator::Allocator;
 use ngx::collections::RbTreeMap;
 use ngx::core::{NgxString, SlabPool, Status};
 use ngx::http::{HttpModuleMainConf, HttpModuleServerConf};
@@ -39,13 +38,13 @@ use openssl::pkey::{PKey, Private};
 use openssl::x509::{self, X509, extension as x509_ext};
 use openssl_foreign_types::ForeignType;
 use openssl_sys::{SSL, SSL_CTX, SSL_TLSEXT_ERR_ALERT_FATAL, SSL_TLSEXT_ERR_OK, SSL_get_ex_data};
-use zeroize::{Zeroize, Zeroizing};
 
 use super::{ChallengeSolver, SolverError};
 use crate::acme;
 use crate::acme::resource::{Challenge, ChallengeKind};
 use crate::conf::AcmeMainConfig;
 use crate::conf::identifier::Identifier;
+use crate::conf::pkey::PrivateKey;
 
 const SHA256_DIGEST_LENGTH: usize = 0x20;
 
@@ -94,28 +93,14 @@ pub fn postconfiguration(cf: &mut ngx_conf_t, amcf: &mut AcmeMainConfig) -> Resu
     Ok(())
 }
 
-pub type TlsAlpn01SolverState<A> = RbTreeMap<NgxString<A>, TlsAlpn01Response<A>, A>;
+pub type TlsAlpn01SolverState<A> = RbTreeMap<NgxString<A>, TlsAlpn01Response, A>;
 
 #[derive(Debug)]
 pub struct TlsAlpn01Solver<'a>(&'a RwLock<TlsAlpn01SolverState<SlabPool>>);
 
 #[derive(Debug)]
-pub struct TlsAlpn01Response<A>
-where
-    A: Allocator + Clone,
-{
-    pub key_authorization: NgxString<A>,
-    pub pkey: NgxString<A>,
-}
-
-impl<A> Drop for TlsAlpn01Response<A>
-where
-    A: Allocator + Clone,
-{
-    fn drop(&mut self) {
-        let bytes: &mut [u8] = self.pkey.as_mut();
-        bytes.zeroize();
-    }
+pub struct TlsAlpn01Response {
+    pub key_authorization: [u8; SHA256_DIGEST_LENGTH],
 }
 
 impl<'a> TlsAlpn01Solver<'a> {
@@ -137,15 +122,11 @@ impl ChallengeSolver for TlsAlpn01Solver<'_> {
     ) -> Result<(), SolverError> {
         let alloc = self.0.read().allocator().clone();
 
-        let mut key_authorization = NgxString::new_in(alloc.clone());
-        key_authorization.try_reserve_exact(challenge.token.len() + ctx.thumbprint.len() + 1)?;
-        // write to a preallocated buffer of a sufficient size should succeed
-        let _ = key_authorization.append_within_capacity(challenge.token.as_bytes());
-        let _ = key_authorization.append_within_capacity(b".");
-        let _ = key_authorization.append_within_capacity(ctx.thumbprint);
-        let pkey = Zeroizing::new(ctx.pkey.private_key_to_pem_pkcs8()?);
-        let pkey = NgxString::try_from_bytes_in(pkey, alloc.clone())?;
-        let resp = TlsAlpn01Response { key_authorization, pkey };
+        let mut digest = openssl::sha::Sha256::new();
+        digest.update(challenge.token.as_bytes());
+        digest.update(b".");
+        digest.update(ctx.thumbprint);
+        let resp = TlsAlpn01Response { key_authorization: digest.finish() };
         let servername = NgxString::try_from_bytes_in(identifier.value(), alloc)?;
         self.0.write().try_insert(servername, resp)?;
         Ok(())
@@ -416,22 +397,17 @@ unsafe extern "C" fn acme_ssl_cert_cb(ssl: *mut SSL, arg: *mut c_void) -> c_int 
         return 0;
     };
 
-    let (auth, pkey) = if let Some(resp) = amsh.tls_alpn_01_state.read().get(id.value().as_bytes())
-    {
-        (
-            openssl::sha::sha256(resp.key_authorization.as_ref()),
-            PKey::private_key_from_pem(resp.pkey.as_ref()),
-        )
+    let auth = if let Some(resp) = amsh.tls_alpn_01_state.read().get(id.value().as_bytes()) {
+        resp.key_authorization
     } else {
         debug!(c, "acme/tls-alpn-01: no challenge registered for {id}");
         return 0;
     };
 
-    // TODO: consider fallback to a key generation
-    let pkey = match pkey {
+    let pkey = match PrivateKey::Ecdsa(384).generate() {
         Ok(pkey) => pkey,
         Err(err) => {
-            warn!(c, "acme/tls-alpn-01: PEM_read_bio_PrivateKey() failed: {err}");
+            warn!(c, "acme/tls-alpn-01: challenge key generation failed: {err}");
             return 0;
         }
     };
