@@ -27,6 +27,7 @@ Bugfixes:
 * Possible crash when the module was added during a configuration reload.
 * Crash when loading a configuration with an invalid `ssl_trusted_certificate`
   path.
+* Reduced shared memory usage of tls-alpn-01 challenges.
 
 ## 0.4.2 (November 9, 2026)
 

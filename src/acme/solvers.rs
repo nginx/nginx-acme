@@ -16,7 +16,6 @@ pub mod tls_alpn;
 #[error("challenge registration failed: {0}")]
 pub enum SolverError {
     Alloc(#[from] ngx::allocator::AllocError),
-    Ssl(#[from] openssl::error::ErrorStack),
     TryReserve(#[from] ngx::collections::TryReserveError),
 }
 
