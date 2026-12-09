@@ -186,12 +186,15 @@ impl NgxHttpClient<'_> {
         let mut pool = crate::util::OwnedPool::with_default_size(self.log)?;
 
         let authority = uri.authority().expect("checked before calling connect");
-        let is_ssl = uri.scheme() == Some(&http::uri::Scheme::HTTPS);
+
+        if uri.scheme() != Some(&http::uri::Scheme::HTTPS) {
+            return Err(HttpClientError::Uri("HTTPS required"));
+        }
 
         let url = {
             let mut url: nginx_sys::ngx_url_t = unsafe { core::mem::zeroed() };
             url.url = unsafe { crate::util::copy_bytes_with_nul(&pool, authority.as_str())? };
-            url.default_port = if is_ssl { 443 } else { 80 };
+            url.default_port = 443;
             url.set_no_resolve(1);
 
             if ngx::core::Status(unsafe { nginx_sys::ngx_parse_url(pool.as_mut(), &mut url) })
@@ -236,20 +239,18 @@ impl NgxHttpClient<'_> {
 
         let mut peer = self.connect_addrs(authority.as_str(), addrs).await?;
 
-        if is_ssl {
-            let ssl_name = if resolved {
-                let ssl_name = unsafe {
-                    crate::util::copy_bytes_with_nul(&pool, url.host.as_bytes())
-                        .map(|x| CStr::from_ptr(x.data.cast()))
-                }?;
-                Some(ssl_name)
-            } else {
-                None
-            };
+        let ssl_name = if resolved {
+            let ssl_name = unsafe {
+                crate::util::copy_bytes_with_nul(&pool, url.host.as_bytes())
+                    .map(|x| CStr::from_ptr(x.data.cast()))
+            }?;
+            Some(ssl_name)
+        } else {
+            None
+        };
 
-            future::poll_fn(|cx| peer.as_mut().poll_ssl_handshake(self.ssl.as_ref(), ssl_name, cx))
-                .await?;
-        }
+        future::poll_fn(|cx| peer.as_mut().poll_ssl_handshake(self.ssl.as_ref(), ssl_name, cx))
+            .await?;
 
         Ok(peer)
     }
