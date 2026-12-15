@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Changes:
+
+* Minimum supported Rust version increased to 1.85.0.
+
+Bugfixes:
+
+* Possible crash when the module was added during a configuration reload.
+* Crash when loading a configuration with an invalid `ssl_trusted_certificate`
+  path.
+
 ## 0.4.2 (November 9, 2026)
 
 Bugfixes:
