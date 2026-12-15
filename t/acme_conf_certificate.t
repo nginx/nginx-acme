@@ -24,7 +24,7 @@ use Test::Nginx;
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
-my $t = Test::Nginx->new()->has(qw/http http_ssl/)->plan(6);
+my $t = Test::Nginx->new()->has(qw/http http_ssl/)->plan(7);
 
 use constant TEMPLATE_CONF => <<'EOF';
 
@@ -106,6 +106,13 @@ EOF
 like(check($t, <<'EOF'), qr/\[emerg].*issuer "[^"]+" is missing/, 'no issuer');
 
 acme_certificate no-such-issuer .example.test;
+
+EOF
+
+
+like(check($t, <<'EOF' ), qr/\[emerg].*(invalid "key"|not supported)/, 'bad key');
+
+acme_certificate example .example.test key=mldsa:65;
 
 EOF
 

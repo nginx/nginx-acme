@@ -256,7 +256,12 @@ Accepted values:
 - `ecdsa`:`256`/`384`/`521` for `ES256`, `ES384` or `ES512` JSON Web Signature
   algorithms
 - `rsa`:`2048`/`3072`/`4096` for `RS256`.
+- `mldsa`:`44`/`65`/`87` for `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`.
 - File path for an existing key, using one of the algorithms above.
+
+ML-DSA account keys require OpenSSL 3.5 or later and an ACME server that
+accepts ML-DSA signatures.
+ML-DSA is not yet available for the certificate keys.
 
 The generated account keys are preserved across reloads,
 but will be lost on restart unless [state_path](#state_path) is configured.
@@ -294,7 +299,7 @@ _This directive appeared in version 0.4.0._
 If enabled, sets the Subject Common Name in the certificate request
 to the first DNS name or the first IP address provided.
 
-Note that enabling this option may result in rejected certificate requests. 
+Note that enabling this option may result in rejected certificate requests.
 
 ### contact
 

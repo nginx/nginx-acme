@@ -75,6 +75,11 @@ pub(crate) struct ShaWithEcdsaKey(PKey<Private>);
 #[derive(Debug)]
 pub(crate) struct ShaWithRsaKey(PKey<Private>);
 
+/// ML-DSA key with the JWS algorithm name ("ML-DSA-44", "ML-DSA-65" or "ML-DSA-87").
+#[cfg(openssl = "openssl350")]
+#[derive(Debug)]
+pub(crate) struct MlDsaKey(PKey<Private>, &'static str);
+
 #[derive(Debug)]
 pub(crate) struct ShaWithHmacKey<T>(T, u16)
 where
@@ -273,6 +278,64 @@ impl TryFrom<&PKeyRef<Private>> for ShaWithRsaKey {
     }
 }
 
+#[cfg(openssl = "openssl350")]
+impl JsonWebKey for MlDsaKey {
+    fn alg(&self) -> &str {
+        self.1
+    }
+
+    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Error> {
+        // ML-DSA does not support streaming and requires the whole message at once.
+        let mut inbuf = Vec::with_capacity(header.len() + payload.len() + 1);
+        inbuf.extend_from_slice(header);
+        inbuf.push(b'.');
+        inbuf.extend_from_slice(payload);
+
+        // Pure ML-DSA with an empty context string.
+        let mut signer = openssl::sign::Signer::new_without_digest(&self.0)?;
+
+        let mut buf = vec![0u8; signer.len()?];
+
+        let len = signer.sign_oneshot(&mut buf, &inbuf)?;
+        buf.truncate(len);
+
+        Ok(buf)
+    }
+}
+
+#[cfg(openssl = "openssl350")]
+impl Serialize for MlDsaKey {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error;
+
+        let pubkey = base64url(self.0.raw_public_key().map_err(Error::custom)?);
+
+        let mut map = serializer.serialize_map(Some(3))?;
+        // order is important for thumbprint generation (RFC7638)
+        map.serialize_entry("alg", self.1)?;
+        map.serialize_entry("kty", "AKP")?;
+        map.serialize_entry("pub", &pubkey)?;
+        map.end()
+    }
+}
+
+#[cfg(openssl = "openssl350")]
+impl TryFrom<&PKeyRef<Private>> for MlDsaKey {
+    type Error = NewKeyError;
+
+    fn try_from(pkey: &PKeyRef<Private>) -> Result<Self, Self::Error> {
+        // ML-DSA keys can only be identified by the algorithm name.
+        let alg = [c"ML-DSA-44", c"ML-DSA-65", c"ML-DSA-87"]
+            .into_iter()
+            // SAFETY: both pointers are valid, and the name is a C string.
+            .find(|x| unsafe { openssl_sys::EVP_PKEY_is_a(pkey.as_ptr(), x.as_ptr()) } == 1)
+            .and_then(|x| x.to_str().ok())
+            .ok_or(NewKeyError::Algorithm(pkey.id()))?;
+
+        Ok(Self(pkey.to_owned(), alg))
+    }
+}
+
 impl<T> JsonWebKey for ShaWithHmacKey<T>
 where
     T: AsRef<[u8]>,
@@ -372,4 +435,41 @@ fn hmac(
     };
 
     if p.is_null() { Err(ErrorStack::get()) } else { Ok(len as _) }
+}
+
+#[cfg(all(test, openssl = "openssl350"))]
+mod tests {
+    use super::*;
+    use crate::conf::pkey::PrivateKey;
+
+    #[test]
+    fn ml_dsa_keys() {
+        // parameter set, public key size, signature size (FIPS 204, Table 2)
+        for (param, pub_len, sig_len) in [(44, 1312, 2420), (65, 1952, 3309), (87, 2592, 4627)] {
+            let alg = std::format!("ML-DSA-{param}");
+
+            let pkey = PrivateKey::MlDsa(param).generate().unwrap();
+            let key = MlDsaKey::try_from(pkey.as_ref()).unwrap();
+            assert_eq!(key.alg(), alg);
+
+            let jwk = serde_json::to_string(&key).unwrap();
+            let pubkey = base64url(pkey.raw_public_key().unwrap());
+            assert_eq!(pkey.raw_public_key().unwrap().len(), pub_len);
+            assert_eq!(jwk, std::format!(r#"{{"alg":"{alg}","kty":"AKP","pub":"{pubkey}"}}"#));
+            assert_eq!(key.thumbprint().unwrap(), base64url(openssl::sha::sha256(jwk.as_bytes())));
+
+            let sig = key.compute_mac(b"header", b"payload").unwrap();
+            assert_eq!(sig.len(), sig_len);
+
+            let mut verifier = openssl::sign::Verifier::new_without_digest(&pkey).unwrap();
+            assert!(verifier.verify_oneshot(&sig, b"header.payload").unwrap());
+            assert!(!verifier.verify_oneshot(&sig, b"header.payloae").unwrap());
+        }
+    }
+
+    #[test]
+    fn ml_dsa_key_mismatch() {
+        let pkey = PrivateKey::Ecdsa(256).generate().unwrap();
+        assert!(MlDsaKey::try_from(pkey.as_ref()).is_err());
+    }
 }
