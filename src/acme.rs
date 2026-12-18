@@ -56,6 +56,9 @@ static REPLAY_NONCE: http::HeaderName = http::HeaderName::from_static("replay-no
 // Maximum number of redirects to follow for a single request.
 const MAX_REDIRECTS: usize = 10;
 
+/// Media type accepted for certificate downloads (RFC 8555 § 7.4.2).
+const ACCEPT_PEM_CHAIN: &str = "application/pem-certificate-chain";
+
 pub enum NewAccountOutput<'a> {
     Created(&'a str),
     Found(&'a str),
@@ -521,7 +524,8 @@ where
 
         let certificate = self.finalize(&order_url, &order.finalize, &csr).await?;
 
-        let res = self.post(&certificate, b"").await?;
+        let req = http::Request::post(&certificate).header(http::header::ACCEPT, ACCEPT_PEM_CHAIN);
+        let res = self.signed(req, b"").await?;
 
         if let Some(ref matcher) = self.issuer.chain {
             let (bytes, x509) = self.find_preferred_chain(&certificate, res, matcher).await?;
@@ -563,7 +567,9 @@ where
                         continue;
                     };
 
-                    let res = self.post(&uri, b"").await?;
+                    let req =
+                        http::Request::post(&uri).header(http::header::ACCEPT, ACCEPT_PEM_CHAIN);
+                    let res = self.signed(req, b"").await?;
                     let bytes = res.into_body();
 
                     let stack = X509::stack_from_pem(&bytes)
