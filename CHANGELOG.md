@@ -15,6 +15,8 @@ Changes:
   Certificates that use the default key type or size will be reissued after the
   update, as a state file name has changed.
 * Redirects from `https` to `http` are no longer followed.
+* New nonces are now requested with `HEAD` instead of `GET`
+  (RFC 8555, Section 7.2).
 
 Features:
 
