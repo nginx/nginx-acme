@@ -414,7 +414,7 @@ impl Serialize for MlDsaKey {
     {
         use serde::ser::Error;
 
-        let pubkey = self.0.raw_public_key().map_err(Error::custom)?;
+        let pubkey = self.raw_public_key().map_err(Error::custom)?;
 
         let mut map = serializer.serialize_map(Some(3))?;
         // order is important for thumbprint generation (RFC7638)
@@ -454,6 +454,37 @@ impl TryFrom<&PKeyRef<Private>> for MlDsaKey {
         } else {
             Err(NewKeyError::Algorithm(pkey.id()))
         }
+    }
+}
+
+impl MlDsaKey {
+    /// Same as [PKeyRef::raw_public_key], but fallible and without zero-filling the buffer.
+    fn raw_public_key(&self) -> Result<Vec<u8>, Error> {
+        let mut len: usize = 0;
+
+        crate::ossl::cvt(unsafe {
+            openssl_sys::EVP_PKEY_get_raw_public_key(
+                self.0.as_ptr(),
+                core::ptr::null_mut(),
+                &raw mut len,
+            )
+        })?;
+
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(len).map_err(|_| AllocError)?;
+
+        crate::ossl::cvt(unsafe {
+            openssl_sys::EVP_PKEY_get_raw_public_key(
+                self.0.as_ptr(),
+                buf.spare_capacity_mut().as_mut_ptr().cast(),
+                &raw mut len,
+            )
+        })?;
+
+        // SAFETY: the call above either fails or fills the buffer up to the passed len
+        unsafe { buf.set_len(len) };
+
+        Ok(buf)
     }
 }
 
