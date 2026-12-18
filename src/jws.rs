@@ -8,7 +8,7 @@ use std::borrow::ToOwned;
 use std::string::String;
 
 use ngx::allocator::AllocError;
-use ngx::collections::{Vec, vec};
+use ngx::collections::Vec;
 use openssl::bn::{BigNum, BigNumContext, BigNumRef};
 use openssl::error::ErrorStack;
 use openssl::nid::Nid;
@@ -230,7 +230,7 @@ impl JsonWebKey for ShaWithEcdsaKey {
         };
 
         let mut signer = openssl::sign::Signer::new(md, &self.0)?;
-        let mut buf = vec![0u8; signer.len()?];
+        let mut buf = try_zeroed_vec(signer.len()?)?;
 
         let len = signer.sign_oneshot(&mut buf, signing_input)?;
         buf.truncate(len);
@@ -267,15 +267,16 @@ impl Serialize for ShaWithEcdsaKey {
             .affine_coordinates(group, &mut x, &mut y, &mut ctx)
             .map_err(Error::custom)?;
 
-        let mut buf = vec![0u8; bits.div_ceil(8)];
+        let mut buf = [0u8; 521usize.div_ceil(8)];
+        let buf = &mut buf[..bits.div_ceil(8)];
 
         let mut map = serializer.serialize_map(Some(4))?;
         // order is important for thumbprint generation (RFC7638)
         map.serialize_entry("crv", crv)?;
         map.serialize_entry("kty", "EC")?;
-        let x = bn2binpad(&x, &mut buf).map_err(Error::custom)?;
+        let x = bn2binpad(&x, buf).map_err(Error::custom)?;
         map.serialize_entry("x", &Base64Url(x))?;
-        let y = bn2binpad(&y, &mut buf).map_err(Error::custom)?;
+        let y = bn2binpad(&y, buf).map_err(Error::custom)?;
         map.serialize_entry("y", &Base64Url(y))?;
         map.end()
     }
@@ -307,7 +308,7 @@ impl JsonWebKey for ShaWithRsaKey {
         let md = openssl::hash::MessageDigest::sha256();
 
         let mut signer = openssl::sign::Signer::new(md, &self.0)?;
-        let mut buf = vec![0u8; signer.len()?];
+        let mut buf = try_zeroed_vec(signer.len()?)?;
 
         let len = signer.sign_oneshot(&mut buf, signing_input)?;
         buf.truncate(len);
@@ -323,7 +324,7 @@ impl Serialize for ShaWithRsaKey {
         let rsa = self.0.rsa().map_err(Error::custom)?;
 
         let num_bytes = rsa.e().num_bytes().max(rsa.n().num_bytes()) as usize;
-        let mut buf = vec![0u8; num_bytes];
+        let mut buf = try_zeroed_vec(num_bytes).map_err(Error::custom)?;
 
         let mut map = serializer.serialize_map(Some(3))?;
         // order is important for thumbprint generation (RFC7638)
@@ -372,7 +373,7 @@ where
         };
 
         // Cannot use Signer here because BoringSSL does not provide `EVP_PKEY_new_from_mac`.
-        let mut buf = vec![0u8; md.size()];
+        let mut buf = try_zeroed_vec(md.size())?;
 
         let len = hmac(&md, self.0.as_ref(), signing_input, &mut buf)?;
         buf.truncate(len);
@@ -435,7 +436,7 @@ impl JsonWebKey for MlDsaKey {
 
     fn compute_mac(&self, signing_input: &[u8]) -> Result<Vec<u8>, Error> {
         let mut signer = openssl::sign::Signer::new_without_digest(&self.0)?;
-        let mut buf = vec![0u8; signer.len()?];
+        let mut buf = try_zeroed_vec(signer.len()?)?;
 
         let len = signer.sign_oneshot(&mut buf, signing_input)?;
         buf.truncate(len);
@@ -454,6 +455,14 @@ impl TryFrom<&PKeyRef<Private>> for MlDsaKey {
             Err(NewKeyError::Algorithm(pkey.id()))
         }
     }
+}
+
+fn try_zeroed_vec(len: usize) -> Result<Vec<u8>, AllocError> {
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(len).map_err(|_| AllocError)?;
+    buf.resize(len, 0);
+
+    Ok(buf)
 }
 
 /// [openssl] offers [BigNumRef::to_vec()], but we want to avoid an extra allocation.
