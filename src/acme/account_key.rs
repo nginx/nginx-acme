@@ -48,11 +48,11 @@ impl JsonWebKey for AccountKey {
         }
     }
 
-    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, crate::jws::Error> {
+    fn compute_mac(&self, signing_input: &[u8]) -> Result<Vec<u8>, crate::jws::Error> {
         match self.inner {
-            AccountKeyInner::ShaWithEcdsa(ref key) => key.compute_mac(header, payload),
-            AccountKeyInner::ShaWithRsa(ref key) => key.compute_mac(header, payload),
-            AccountKeyInner::MlDsa(ref key) => key.compute_mac(header, payload),
+            AccountKeyInner::ShaWithEcdsa(ref key) => key.compute_mac(signing_input),
+            AccountKeyInner::ShaWithRsa(ref key) => key.compute_mac(signing_input),
+            AccountKeyInner::MlDsa(ref key) => key.compute_mac(signing_input),
         }
     }
 
