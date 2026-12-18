@@ -14,6 +14,8 @@ Changes:
   now selects 384 for `key=ecdsa` and 3072 for `key=rsa`.
   Certificates that use the default key type or size will be reissued after the
   update, as a state file name has changed.
+* New nonces are now requested with `HEAD` instead of `GET`
+  (RFC 8555, Section 7.2).
 
 Features:
 
