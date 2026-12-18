@@ -30,6 +30,7 @@ use crate::conf::order::CertificateOrder;
 use crate::net::http::HttpClient;
 use crate::state::certificate::CertificateIdentifier;
 use crate::time::Timestamp;
+use crate::util::write::to_json;
 
 pub mod account_key;
 pub mod error;
@@ -245,7 +246,7 @@ where
                 nonce.as_deref(),
                 payload.as_ref(),
             )?
-            .to_string();
+            .to_string()?;
 
             let req = http::Request::builder()
                 .uri(url)
@@ -332,7 +333,7 @@ where
             .as_ref()
             .map(|x| -> Result<_, RequestError> {
                 let key = crate::jws::ShaWithHmacKey::new(&x.key, 256);
-                let payload = serde_json::to_vec(&self.key)?;
+                let payload = to_json(&self.key).map_err(RequestError::RequestFormat)?;
                 let message = crate::jws::sign_jws(
                     &key,
                     Some(x.kid),
@@ -361,7 +362,7 @@ where
 
             ..Default::default()
         };
-        let payload = serde_json::to_string(&payload).map_err(RequestError::RequestFormat)?;
+        let payload = to_json(&payload).map_err(RequestError::RequestFormat)?;
 
         let res = self.post(&self.directory.new_account, payload).await?;
 
@@ -406,7 +407,7 @@ where
             replaces,
         };
 
-        let payload = serde_json::to_string(&order_req).map_err(RequestError::RequestFormat)?;
+        let payload = to_json(&order_req).map_err(RequestError::RequestFormat)?;
 
         let res = match self.post(&self.directory.new_order, payload).await {
             Ok(x) => x,
@@ -424,8 +425,7 @@ where
                     req.cache_key()
                 );
 
-                let payload =
-                    serde_json::to_string(&order_req).map_err(RequestError::RequestFormat)?;
+                let payload = to_json(&order_req).map_err(RequestError::RequestFormat)?;
 
                 self.post(&self.directory.new_order, payload).await?
             }

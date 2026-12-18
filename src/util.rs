@@ -15,6 +15,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::conf::ext::NgxConfExt;
 
 pub mod future;
+pub mod write;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Either<L, R> {
