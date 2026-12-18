@@ -87,8 +87,21 @@ pub trait JsonWebKey: Serialize {
 
     /// Returns a key thumbprint, as defined in RFC7638
     fn thumbprint(&self) -> Result<String, Error> {
-        let data = serde_json::to_vec(self)?;
-        Ok(base64url(openssl::sha::sha256(&data)))
+        let mut hasher = openssl::hash::Hasher::new(openssl::hash::MessageDigest::sha256())?;
+        serde_json::to_writer(&mut hasher, self)?;
+        let digest = hasher.finish()?;
+        let len = base64::encoded_len(digest.len(), false).ok_or(Error::Alloc)?;
+
+        let mut out = String::new();
+        out.try_reserve_exact(len).map_err(|_| Error::Alloc)?;
+
+        base64::Engine::encode_string(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            digest,
+            &mut out,
+        );
+
+        Ok(out)
     }
 }
 
@@ -105,11 +118,6 @@ where
 
 #[derive(Debug)]
 pub(crate) struct MlDsaKey(PKey<Private>, MlDsaParams);
-
-#[inline]
-pub fn base64url<T: AsRef<[u8]>>(buf: T) -> String {
-    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, buf)
-}
 
 /// Formats bytes as base64url without a temporary string.
 #[derive(Debug)]
