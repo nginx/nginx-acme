@@ -14,7 +14,7 @@ use openssl::error::ErrorStack;
 use openssl::nid::Nid;
 use openssl::pkey::{Id, PKey, PKeyRef, Private};
 use openssl_foreign_types::ForeignTypeRef;
-use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde::{Serialize, Serializer, ser::SerializeMap, ser::SerializeStruct};
 use thiserror::Error;
 
 use crate::ossl::MlDsaParams;
@@ -40,10 +40,11 @@ enum JwsHeaderKey<'a, Jwk: JsonWebKey> {
     Kid { kid: &'a str },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub struct SignedMessage {
-    protected: String,
-    payload: String,
+    /// JWS Signing Input, `<protected>.<payload>`.
+    signing_input: String,
+    protected_len: usize,
     signature: Base64Url<Vec<u8>>,
 }
 
@@ -82,7 +83,7 @@ pub enum NewKeyError {
 
 pub trait JsonWebKey: Serialize {
     fn alg(&self) -> &str;
-    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Error>;
+    fn compute_mac(&self, signing_input: &[u8]) -> Result<Vec<u8>, Error>;
 
     /// Returns a key thumbprint, as defined in RFC7638
     fn thumbprint(&self) -> Result<String, Error> {
@@ -146,20 +147,33 @@ pub fn sign_jws<Jwk: JsonWebKey>(
 
     let header_json = to_json(&header)?;
 
-    let protected = base64url(&header_json);
-    let payload = base64url(payload);
-    let signature = Base64Url(jwk.compute_mac(protected.as_bytes(), payload.as_bytes())?);
+    let protected_len = base64::encoded_len(header_json.len(), false).ok_or(AllocError)?;
+    let len = base64::encoded_len(payload.len(), false)
+        .and_then(|x| x.checked_add(protected_len + 1))
+        .ok_or(AllocError)?;
 
-    Ok(SignedMessage { protected, payload, signature })
+    let signing_input =
+        try_format(format_args!("{}.{}", Base64Url(&header_json), Base64Url(payload)), len)?;
+    let signature = Base64Url(jwk.compute_mac(signing_input.as_bytes())?);
+
+    Ok(SignedMessage { signing_input, protected_len, signature })
 }
 
 impl SignedMessage {
+    fn protected(&self) -> &str {
+        &self.signing_input[..self.protected_len]
+    }
+
+    fn payload(&self) -> &str {
+        &self.signing_input[self.protected_len + 1..]
+    }
+
     pub fn to_string(&self) -> Result<String, Error> {
         let len = base64::encoded_len(self.signature.0.len(), false)
             .and_then(|x| {
                 x.checked_add(
-                    self.protected.len()
-                        + self.payload.len()
+                    self.protected().len()
+                        + self.payload().len()
                         + r#"{"protected":"","payload":"","signature":""}"#.len(),
                 )
             })
@@ -168,10 +182,22 @@ impl SignedMessage {
         Ok(try_format(
             format_args!(
                 r#"{{"protected":"{}","payload":"{}","signature":"{}"}}"#,
-                self.protected, self.payload, self.signature
+                self.protected(),
+                self.payload(),
+                self.signature
             ),
             len,
         )?)
+    }
+}
+
+impl Serialize for SignedMessage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut s = serializer.serialize_struct("SignedMessage", 3)?;
+        s.serialize_field("protected", self.protected())?;
+        s.serialize_field("payload", self.payload())?;
+        s.serialize_field("signature", &self.signature)?;
+        s.end()
     }
 }
 
@@ -185,7 +211,7 @@ impl JsonWebKey for ShaWithEcdsaKey {
         }
     }
 
-    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Error> {
+    fn compute_mac(&self, signing_input: &[u8]) -> Result<Vec<u8>, Error> {
         let bits = self.0.bits() as usize;
         let pad_to = bits.div_ceil(8);
 
@@ -196,13 +222,9 @@ impl JsonWebKey for ShaWithEcdsaKey {
         };
 
         let mut signer = openssl::sign::Signer::new(md, &self.0)?;
-        signer.update(header)?;
-        signer.update(b".")?;
-        signer.update(payload)?;
-
         let mut buf = vec![0u8; signer.len()?];
 
-        let len = signer.sign(&mut buf)?;
+        let len = signer.sign_oneshot(&mut buf, signing_input)?;
         buf.truncate(len);
 
         let sig = openssl::ecdsa::EcdsaSig::from_der(&buf)?;
@@ -273,17 +295,13 @@ impl JsonWebKey for ShaWithRsaKey {
         "RS256"
     }
 
-    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Error> {
+    fn compute_mac(&self, signing_input: &[u8]) -> Result<Vec<u8>, Error> {
         let md = openssl::hash::MessageDigest::sha256();
 
         let mut signer = openssl::sign::Signer::new(md, &self.0)?;
-        signer.update(header)?;
-        signer.update(b".")?;
-        signer.update(payload)?;
-
         let mut buf = vec![0u8; signer.len()?];
 
-        let len = signer.sign(&mut buf)?;
+        let len = signer.sign_oneshot(&mut buf, signing_input)?;
         buf.truncate(len);
 
         Ok(buf)
@@ -338,7 +356,7 @@ where
         }
     }
 
-    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Error> {
+    fn compute_mac(&self, signing_input: &[u8]) -> Result<Vec<u8>, Error> {
         let md = match self.1 {
             384 => openssl::hash::MessageDigest::sha384(),
             512 => openssl::hash::MessageDigest::sha512(),
@@ -346,14 +364,9 @@ where
         };
 
         // Cannot use Signer here because BoringSSL does not provide `EVP_PKEY_new_from_mac`.
-        let mut inbuf = Vec::with_capacity(header.len() + payload.len() + 1);
-        inbuf.extend_from_slice(header);
-        inbuf.push(b'.');
-        inbuf.extend_from_slice(payload);
-
         let mut buf = vec![0u8; md.size()];
 
-        let len = hmac(&md, self.0.as_ref(), &inbuf, &mut buf)?;
+        let len = hmac(&md, self.0.as_ref(), signing_input, &mut buf)?;
         buf.truncate(len);
 
         Ok(buf)
@@ -412,17 +425,11 @@ impl JsonWebKey for MlDsaKey {
         }
     }
 
-    fn compute_mac(&self, header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Error> {
-        let mut inbuf = Vec::with_capacity(header.len() + 1 + payload.len());
-
-        inbuf.extend_from_slice(header);
-        inbuf.push(b'.');
-        inbuf.extend_from_slice(payload);
-
+    fn compute_mac(&self, signing_input: &[u8]) -> Result<Vec<u8>, Error> {
         let mut signer = openssl::sign::Signer::new_without_digest(&self.0)?;
         let mut buf = vec![0u8; signer.len()?];
 
-        let len = signer.sign_oneshot(&mut buf, &inbuf)?;
+        let len = signer.sign_oneshot(&mut buf, signing_input)?;
         buf.truncate(len);
 
         Ok(buf)
