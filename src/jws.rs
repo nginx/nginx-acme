@@ -26,7 +26,8 @@ struct JwsHeader<'a, Jwk: JsonWebKey> {
     pub alg: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<&'a str>,
-    pub url: &'a str,
+    #[serde(serialize_with = "http_serde::uri::serialize")]
+    pub url: &'a http::Uri,
     // Per 8555 6.2, "jwk" and "kid" fields are mutually exclusive.
     #[serde(flatten)]
     pub key: JwsHeaderKey<'a, Jwk>,
@@ -132,7 +133,7 @@ impl<T: AsRef<[u8]>> Serialize for Base64Url<T> {
 pub fn sign_jws<Jwk: JsonWebKey>(
     jwk: &Jwk,
     kid: Option<&str>,
-    url: &str,
+    url: &http::Uri,
     nonce: Option<&str>,
     payload: &[u8],
 ) -> Result<SignedMessage, Error> {

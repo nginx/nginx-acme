@@ -242,7 +242,7 @@ where
             let body = crate::jws::sign_jws(
                 &self.key,
                 self.account.as_deref(),
-                &url.to_string(),
+                url,
                 nonce.as_deref(),
                 payload.as_ref(),
             )?
@@ -337,7 +337,7 @@ where
                 let message = crate::jws::sign_jws(
                     &key,
                     Some(x.kid),
-                    &self.directory.new_account.to_string(),
+                    &self.directory.new_account,
                     None,
                     &payload,
                 )?;
