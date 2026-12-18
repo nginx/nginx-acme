@@ -197,11 +197,8 @@ where
         let mut u = url.clone();
 
         for _ in 0..MAX_REDIRECTS {
-            let req = http::Request::builder()
-                .uri(&u)
-                .method(http::Method::GET)
-                .header(http::header::CONTENT_LENGTH, 0)
-                .body(String::new())?;
+            let req =
+                http::Request::builder().uri(&u).method(http::Method::GET).body(String::new())?;
             let res = self.http.request(req).await?;
 
             if res.status().is_redirection() {
