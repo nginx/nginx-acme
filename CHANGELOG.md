@@ -14,6 +14,7 @@ Changes:
   now selects 384 for `key=ecdsa` and 3072 for `key=rsa`.
   Certificates that use the default key type or size will be reissued after the
   update, as a state file name has changed.
+* Redirects from `https` to `http` are no longer followed.
 
 Features:
 

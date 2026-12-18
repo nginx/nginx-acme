@@ -203,6 +203,8 @@ where
         // Redirects re-send the request to another location.
         debug_assert!(parts.method.is_idempotent());
 
+        let is_secure = parts.uri.scheme() == Some(&http::uri::Scheme::HTTPS);
+
         for _ in 0..MAX_REDIRECTS {
             // The HTTP client modifies the request URI, so each hop needs a fresh copy.
             let req = http::Request::from_parts(parts.clone(), String::new());
@@ -213,6 +215,11 @@ where
                     .ok_or(RedirectError::MissingRedirectUri)?;
                 parts.uri =
                     resolve_uri(&parts.uri, location).ok_or(RedirectError::InvalidRedirectUri)?;
+
+                if is_secure && parts.uri.scheme() != Some(&http::uri::Scheme::HTTPS) {
+                    return Err(RedirectError::Insecure.into());
+                }
+
                 continue;
             }
 

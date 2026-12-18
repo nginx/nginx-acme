@@ -43,6 +43,14 @@ http {
 
     resolver 127.0.0.1:%%PORT_8980_UDP%%;
 
+    # must precede "default", the test waits for its certificate
+    acme_issuer insecure {
+        uri https://acme.test:%%PORT_8999%%/insecure;
+        ssl_trusted_certificate acme.test.crt;
+        state_path %%TESTDIR%%/insecure;
+        accept_terms_of_service;
+    }
+
     acme_issuer default {
         uri https://acme.test:%%PORT_8999%%;
         ssl_trusted_certificate acme.test.crt;
@@ -66,6 +74,16 @@ http {
     }
 
     server {
+        listen       127.0.0.1:8443 ssl;
+        server_name  insecure.test;
+
+        acme_certificate insecure;
+
+        ssl_certificate $acme_certificate;
+        ssl_certificate_key $acme_certificate_key;
+    }
+
+    server {
         listen       127.0.0.1:8999 ssl;
         server_name  acme.test;
 
@@ -80,6 +98,10 @@ http {
 
         location /dir {
             return 302 https://acme.test:%%PORT_9000%%/dir;
+        }
+
+        location /insecure {
+            return 302 http://acme.test:%%PORT_9000%%/dir;
         }
     }
 }
@@ -129,13 +151,17 @@ $t->run_daemon(\&Test::Nginx::ACME::acme_test_daemon, $t, $acme);
 $t->waitforsocket('127.0.0.1:' . $acme->port());
 
 $t->write_file('index.html', 'SUCCESS');
-$t->plan(1)->run();
+$t->plan(2)->run();
 
 ###############################################################################
 
 $acme->wait_certificate('example.test') or die "no certificate";
 
 like(get('example.test'), qr/SUCCESS/, 'tls request');
+
+like($t->read_file('error.log'),
+	qr/insecure redirect.*acme issuer "insecure"/,
+	'https to http redirect rejected');
 
 ###############################################################################
 
