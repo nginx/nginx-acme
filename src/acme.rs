@@ -182,7 +182,7 @@ where
     }
 
     async fn get_nonce(&self) -> Result<String, RequestError> {
-        let res = self.idempotent(http::Request::get(&self.directory.new_nonce)).await?;
+        let res = self.idempotent(http::Request::head(&self.directory.new_nonce)).await?;
         try_get_header(res.headers(), &REPLAY_NONCE).ok_or(RequestError::Nonce).map(String::from)
     }
 
