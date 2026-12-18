@@ -3,10 +3,10 @@
 // This source code is licensed under the Apache License, Version 2.0 license found in the
 // LICENSE file in the root directory of this source tree.
 
-use core::fmt;
 use std::borrow::ToOwned;
 use std::string::String;
 
+use ngx::allocator::AllocError;
 use ngx::collections::{Vec, vec};
 use openssl::bn::{BigNum, BigNumContext, BigNumRef};
 use openssl::error::ErrorStack;
@@ -17,6 +17,7 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 use thiserror::Error;
 
 use crate::ossl::MlDsaParams;
+use crate::util::write::{JsonError, to_json, try_format};
 
 /// A JWS header, as defined in RFC 8555 Section 6.2.
 #[derive(Serialize)]
@@ -46,10 +47,27 @@ pub struct SignedMessage {
 
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error("memory allocation failed")]
+    Alloc,
     #[error("serialize failed: {0}")]
     Serialize(#[from] serde_json::Error),
     #[error("crypto: {0}")]
     Crypto(#[from] openssl::error::ErrorStack),
+}
+
+impl From<AllocError> for Error {
+    fn from(_value: AllocError) -> Self {
+        Self::Alloc
+    }
+}
+
+impl From<JsonError> for Error {
+    fn from(value: JsonError) -> Self {
+        match value {
+            JsonError::Alloc(_) => Self::Alloc,
+            JsonError::Serialize(err) => Self::Serialize(err),
+        }
+    }
 }
 
 #[derive(Debug, Error)]
@@ -104,7 +122,7 @@ pub fn sign_jws<Jwk: JsonWebKey>(
 
     let header = JwsHeader { alg: jwk.alg(), nonce, url, key };
 
-    let header_json = serde_json::to_vec(&header)?;
+    let header_json = to_json(&header)?;
 
     let protected = base64url(&header_json);
     let payload = base64url(payload);
@@ -114,13 +132,20 @@ pub fn sign_jws<Jwk: JsonWebKey>(
     Ok(SignedMessage { protected, payload, signature })
 }
 
-impl fmt::Display for SignedMessage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            r#"{{"protected":"{}","payload":"{}","signature":"{}"}}"#,
-            self.protected, self.payload, self.signature
-        )
+impl SignedMessage {
+    pub fn to_string(&self) -> Result<String, Error> {
+        let len = self.protected.len()
+            + self.payload.len()
+            + self.signature.len()
+            + r#"{"protected":"","payload":"","signature":""}"#.len();
+
+        Ok(try_format(
+            format_args!(
+                r#"{{"protected":"{}","payload":"{}","signature":"{}"}}"#,
+                self.protected, self.payload, self.signature
+            ),
+            len,
+        )?)
     }
 }
 

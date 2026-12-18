@@ -165,7 +165,7 @@ pub enum RequestError {
     Redirect(#[from] RedirectError),
 
     #[error("cannot serialize request ({0})")]
-    RequestFormat(serde_json::Error),
+    RequestFormat(crate::util::write::JsonError),
 
     #[error("cannot deserialize response ({0})")]
     ResponseFormat(serde_json::Error),
