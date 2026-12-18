@@ -3,6 +3,7 @@
 // This source code is licensed under the Apache License, Version 2.0 license found in the
 // LICENSE file in the root directory of this source tree.
 
+use core::fmt;
 use std::borrow::ToOwned;
 use std::string::String;
 
@@ -42,7 +43,7 @@ enum JwsHeaderKey<'a, Jwk: JsonWebKey> {
 pub struct SignedMessage {
     protected: String,
     payload: String,
-    signature: String,
+    signature: Base64Url<Vec<u8>>,
 }
 
 #[derive(Debug, Error)]
@@ -108,6 +109,26 @@ pub fn base64url<T: AsRef<[u8]>>(buf: T) -> String {
     base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, buf)
 }
 
+/// Formats bytes as base64url without a temporary string.
+#[derive(Debug)]
+pub struct Base64Url<T: AsRef<[u8]>>(pub T);
+
+impl<T: AsRef<[u8]>> fmt::Display for Base64Url<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        base64::display::Base64Display::new(
+            self.0.as_ref(),
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        )
+        .fmt(f)
+    }
+}
+
+impl<T: AsRef<[u8]>> Serialize for Base64Url<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 pub fn sign_jws<Jwk: JsonWebKey>(
     jwk: &Jwk,
     kid: Option<&str>,
@@ -126,18 +147,22 @@ pub fn sign_jws<Jwk: JsonWebKey>(
 
     let protected = base64url(&header_json);
     let payload = base64url(payload);
-    let signature = jwk.compute_mac(protected.as_bytes(), payload.as_bytes())?;
-    let signature = base64url(signature);
+    let signature = Base64Url(jwk.compute_mac(protected.as_bytes(), payload.as_bytes())?);
 
     Ok(SignedMessage { protected, payload, signature })
 }
 
 impl SignedMessage {
     pub fn to_string(&self) -> Result<String, Error> {
-        let len = self.protected.len()
-            + self.payload.len()
-            + self.signature.len()
-            + r#"{"protected":"","payload":"","signature":""}"#.len();
+        let len = base64::encoded_len(self.signature.0.len(), false)
+            .and_then(|x| {
+                x.checked_add(
+                    self.protected.len()
+                        + self.payload.len()
+                        + r#"{"protected":"","payload":"","signature":""}"#.len(),
+                )
+            })
+            .ok_or(AllocError)?;
 
         Ok(try_format(
             format_args!(
@@ -213,15 +238,14 @@ impl Serialize for ShaWithEcdsaKey {
 
         let mut buf = vec![0u8; bits.div_ceil(8)];
 
-        let x = base64url(bn2binpad(&x, &mut buf).map_err(Error::custom)?);
-        let y = base64url(bn2binpad(&y, &mut buf).map_err(Error::custom)?);
-
         let mut map = serializer.serialize_map(Some(4))?;
         // order is important for thumbprint generation (RFC7638)
         map.serialize_entry("crv", crv)?;
         map.serialize_entry("kty", "EC")?;
-        map.serialize_entry("x", &x)?;
-        map.serialize_entry("y", &y)?;
+        let x = bn2binpad(&x, &mut buf).map_err(Error::custom)?;
+        map.serialize_entry("x", &Base64Url(x))?;
+        let y = bn2binpad(&y, &mut buf).map_err(Error::custom)?;
+        map.serialize_entry("y", &Base64Url(y))?;
         map.end()
     }
 }
@@ -274,14 +298,11 @@ impl Serialize for ShaWithRsaKey {
         let num_bytes = rsa.e().num_bytes().max(rsa.n().num_bytes()) as usize;
         let mut buf = vec![0u8; num_bytes];
 
-        let e = base64url(bn2bin(rsa.e(), &mut buf));
-        let n = base64url(bn2bin(rsa.n(), &mut buf));
-
         let mut map = serializer.serialize_map(Some(3))?;
         // order is important for thumbprint generation (RFC7638)
-        map.serialize_entry("e", &e)?;
+        map.serialize_entry("e", &Base64Url(bn2bin(rsa.e(), &mut buf)))?;
         map.serialize_entry("kty", "RSA")?;
-        map.serialize_entry("n", &n)?;
+        map.serialize_entry("n", &Base64Url(bn2bin(rsa.n(), &mut buf)))?;
         map.end()
     }
 }
@@ -346,10 +367,9 @@ where
     where
         S: Serializer,
     {
-        let k = base64url(self.0.as_ref());
         let mut map = serializer.serialize_map(Some(2))?;
         // order is important for thumbprint generation (RFC7638)
-        map.serialize_entry("k", &k)?;
+        map.serialize_entry("k", &Base64Url(self.0.as_ref()))?;
         map.serialize_entry("kty", "oct")?;
         map.end()
     }
@@ -372,13 +392,12 @@ impl Serialize for MlDsaKey {
         use serde::ser::Error;
 
         let pubkey = self.0.raw_public_key().map_err(Error::custom)?;
-        let pubkey = base64url(&pubkey);
 
         let mut map = serializer.serialize_map(Some(3))?;
         // order is important for thumbprint generation (RFC7638)
         map.serialize_entry("alg", self.alg())?;
         map.serialize_entry("kty", "AKP")?;
-        map.serialize_entry("pub", &pubkey)?;
+        map.serialize_entry("pub", &Base64Url(&pubkey))?;
         map.end()
     }
 }

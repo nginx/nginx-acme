@@ -12,7 +12,7 @@ use std::string::{String, ToString};
 use bytes::Bytes;
 use http::Uri;
 use iri_string::types::{UriAbsoluteString, UriReferenceStr};
-use ngx::allocator::{Allocator, Box};
+use ngx::allocator::{AllocError, Allocator, Box};
 use ngx::async_::sleep;
 use ngx::collections::Vec;
 use openssl::pkey::{PKey, PKeyRef, Private};
@@ -30,7 +30,7 @@ use crate::conf::order::CertificateOrder;
 use crate::net::http::HttpClient;
 use crate::state::certificate::CertificateIdentifier;
 use crate::time::Timestamp;
-use crate::util::write::to_json;
+use crate::util::write::{to_json, try_format};
 
 pub mod account_key;
 pub mod error;
@@ -622,7 +622,12 @@ where
         finalize_url: &Uri,
         csr: &[u8],
     ) -> Result<Uri, NewCertificateError> {
-        let payload = std::format!(r#"{{"csr":"{}"}}"#, crate::jws::base64url(csr));
+        let len = base64::encoded_len(csr.len(), false)
+            .and_then(|x| x.checked_add(r#"{"csr":""}"#.len()))
+            .ok_or(RequestError::RequestFormat(AllocError.into()))?;
+        let payload =
+            try_format(format_args!(r#"{{"csr":"{}"}}"#, crate::jws::Base64Url(csr)), len)
+                .map_err(|err| RequestError::RequestFormat(err.into()))?;
 
         let mut res = self.post(finalize_url, payload).await?;
         let mut order: resource::Order = deserialize_body(res.body())?;
