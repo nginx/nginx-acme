@@ -56,6 +56,9 @@ static REPLAY_NONCE: http::HeaderName = http::HeaderName::from_static("replay-no
 // Maximum number of redirects to follow for a single request.
 const MAX_REDIRECTS: usize = 10;
 
+/// Media types accepted for certificate downloads (RFC 8555 § 7.4.2).
+const ACCEPT_PEM_CHAIN: &str = "application/pem-certificate-chain";
+
 pub enum NewAccountOutput<'a> {
     Created(&'a str),
     Found(&'a str),
@@ -174,7 +177,7 @@ where
 
     async fn get_directory(&mut self) -> Result<&resource::Directory, RequestError> {
         if self.directory.new_account.authority().is_none() {
-            let res = self.get(&self.issuer.uri).await?;
+            let res = self.idempotent(http::Request::get(&self.issuer.uri)).await?;
             self.directory = deserialize_body(res.body())?;
         }
 
@@ -182,7 +185,7 @@ where
     }
 
     async fn get_nonce(&self) -> Result<String, RequestError> {
-        let res = self.get(&self.directory.new_nonce).await?;
+        let res = self.idempotent(http::Request::head(&self.directory.new_nonce)).await?;
         try_get_header(res.headers(), &REPLAY_NONCE).ok_or(RequestError::Nonce).map(String::from)
     }
 
@@ -193,21 +196,33 @@ where
             .map(|x| x.renewal_info.is_some())
     }
 
-    pub async fn get(&self, url: &Uri) -> Result<http::Response<Bytes>, RequestError> {
-        let mut u = url.clone();
+    /// Sends an unsigned request without a body, following redirects.
+    pub async fn idempotent(
+        &self,
+        template: http::request::Builder,
+    ) -> Result<http::Response<Bytes>, RequestError> {
+        let (mut parts, ()) = template.body(())?.into_parts();
+
+        // Redirects re-send the request to another location.
+        debug_assert!(parts.method.is_idempotent());
+
+        let is_secure = parts.uri.scheme() == Some(&http::uri::Scheme::HTTPS);
 
         for _ in 0..MAX_REDIRECTS {
-            let req = http::Request::builder()
-                .uri(&u)
-                .method(http::Method::GET)
-                .header(http::header::CONTENT_LENGTH, 0)
-                .body(String::new())?;
+            // The HTTP client modifies the request URI, so each hop needs a fresh copy.
+            let req = http::Request::from_parts(parts.clone(), String::new());
             let res = self.http.request(req).await?;
 
             if res.status().is_redirection() {
                 let location = try_get_header(res.headers(), http::header::LOCATION)
                     .ok_or(RedirectError::MissingRedirectUri)?;
-                u = resolve_uri(&u, location).ok_or(RedirectError::InvalidRedirectUri)?;
+                parts.uri =
+                    resolve_uri(&parts.uri, location).ok_or(RedirectError::InvalidRedirectUri)?;
+
+                if is_secure && parts.uri.scheme() != Some(&http::uri::Scheme::HTTPS) {
+                    return Err(RedirectError::Insecure.into());
+                }
+
                 continue;
             }
 
@@ -230,6 +245,27 @@ where
         url: &Uri,
         payload: P,
     ) -> Result<http::Response<Bytes>, RequestError> {
+        self.signed(http::Request::post(url), payload).await
+    }
+
+    /// Sends a JWS-signed POST request for the template URI.
+    ///
+    /// The method, Content-Type and Content-Length of the template are replaced.
+    /// Redirects are not followed, as the signature covers the URI.
+    pub async fn signed<P: AsRef<[u8]>>(
+        &self,
+        template: http::request::Builder,
+        payload: P,
+    ) -> Result<http::Response<Bytes>, RequestError> {
+        let (mut parts, ()) = template.body(())?.into_parts();
+
+        parts.method = http::Method::POST;
+        parts.headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/jose+json"),
+        );
+
+        let url = &parts.uri;
         let mut nonce = self.nonce.get();
         let mut tries = core::iter::repeat_n(DEFAULT_RETRY_INTERVAL, self.network_error_retries);
 
@@ -248,15 +284,10 @@ where
             )?
             .to_string()?;
 
-            let req = http::Request::builder()
-                .uri(url)
-                .method(http::Method::POST)
-                .header(http::header::CONTENT_LENGTH, body.len())
-                .header(
-                    http::header::CONTENT_TYPE,
-                    http::HeaderValue::from_static("application/jose+json"),
-                )
-                .body(body)?;
+            // The HTTP client modifies the request URI, so each attempt needs a fresh copy.
+            let mut head = parts.clone();
+            head.headers.insert(http::header::CONTENT_LENGTH, body.len().into());
+            let req = http::Request::from_parts(head, body);
 
             let res = match self.http.request(req).await {
                 Ok(res) => res,
@@ -283,7 +314,9 @@ where
                 break Ok(res);
             }
 
-            let err: resource::Problem = deserialize_body(res.body())?;
+            let Ok(err) = deserialize_body::<resource::Problem>(res.body()) else {
+                break Err(RequestError::Status(res.status()));
+            };
 
             let retriable = match err.kind {
                 resource::ErrorKind::RateLimited => {
@@ -487,7 +520,8 @@ where
 
         let certificate = self.finalize(&order_url, &order.finalize, &csr).await?;
 
-        let res = self.post(&certificate, b"").await?;
+        let req = http::Request::post(&certificate).header(http::header::ACCEPT, ACCEPT_PEM_CHAIN);
+        let res = self.signed(req, b"").await?;
 
         if let Some(ref matcher) = self.issuer.chain {
             let (bytes, x509) = self.find_preferred_chain(&certificate, res, matcher).await?;
@@ -529,7 +563,9 @@ where
                         continue;
                     };
 
-                    let res = self.post(&uri, b"").await?;
+                    let req =
+                        http::Request::post(&uri).header(http::header::ACCEPT, ACCEPT_PEM_CHAIN);
+                    let res = self.signed(req, b"").await?;
                     let bytes = res.into_body();
 
                     let stack = X509::stack_from_pem(&bytes)
@@ -656,7 +692,7 @@ where
         let uri = Uri::try_from(std::format!("{}/{}", base, cert_id.as_ref()))
             .map_err(|_| RenewalInfoError::InvalidUri)?;
 
-        let res = self.get(&uri).await?;
+        let res = self.idempotent(http::Request::get(&uri)).await?;
         let info: resource::RenewalInfo = deserialize_body(res.body())?;
 
         if info.suggested_window.start >= info.suggested_window.end {

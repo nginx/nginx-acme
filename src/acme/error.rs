@@ -128,6 +128,9 @@ pub enum RenewalInfoError {
 
 #[derive(Debug, Error)]
 pub enum RedirectError {
+    #[error("insecure redirect")]
+    Insecure,
+
     #[error("invalid redirect URI")]
     InvalidRedirectUri,
 
