@@ -314,7 +314,9 @@ where
                 break Ok(res);
             }
 
-            let err: resource::Problem = deserialize_body(res.body())?;
+            let Ok(err) = deserialize_body::<resource::Problem>(res.body()) else {
+                break Err(RequestError::Status(res.status()));
+            };
 
             let retriable = match err.kind {
                 resource::ErrorKind::RateLimited => {
