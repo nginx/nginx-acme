@@ -396,11 +396,9 @@ where
         A: Allocator,
     {
         debug!(self, "new certificate request: {:?}", req.identifiers);
-        let identifiers: Vec<Identifier<&str>> =
-            req.identifiers.iter().map(|x| x.as_ref()).collect();
 
         let mut order_req = request::Order {
-            identifiers: &identifiers,
+            identifiers: &req.identifiers,
             not_before: None,
             not_after: None,
             profile: self.profile,
