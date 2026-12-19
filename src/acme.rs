@@ -283,13 +283,13 @@ where
                 Ok(res) => res,
                 Err(err) => {
                     // TODO: limit retries to connection errors
-                    if let Some(tm) = tries.next() {
-                        sleep(tm).await;
-                        debug!(self, "retrying failed request ({err})");
-                        continue;
-                    } else {
+                    let Some(tm) = tries.next() else {
                         return Err(err.into());
-                    }
+                    };
+
+                    sleep(tm).await;
+                    debug!(self, "retrying failed request ({err})");
+                    continue;
                 }
             };
 
@@ -304,31 +304,14 @@ where
                 break Ok(res);
             }
 
-            let err: resource::Problem = deserialize_body(res.body())?;
-
-            let retriable = match err.kind {
-                resource::ErrorKind::RateLimited => {
-                    // The server may ask us to retry in several hours or days.
-                    if let Some(val) = res
-                        .headers()
-                        .get(http::header::RETRY_AFTER)
-                        .and_then(headers::parse_retry_after)
-                        .filter(|x| x > &MAX_SERVER_RETRY_INTERVAL)
-                    {
-                        break Err(RequestError::RateLimited(val));
-                    }
-                    true
-                }
-                resource::ErrorKind::BadNonce => true,
-                _ => false,
-            };
+            let (err, retriable) = response_error(&res);
 
             if retriable && wait_for_retry(&res, &mut tries).await {
                 debug!(self, "retrying failed request ({err})");
                 continue;
             }
 
-            break Err(err.into());
+            break Err(err);
         };
 
         // Return unused nonce to the pool
@@ -684,10 +667,7 @@ where
             return Err(RenewalInfoError::InvalidWindow);
         }
 
-        let next = res
-            .headers()
-            .get(http::header::RETRY_AFTER)
-            .and_then(headers::parse_retry_after)
+        let next = retry_after(&res)
             .unwrap_or(DEFAULT_ARI_CHECK_INTERVAL)
             .clamp(MIN_ARI_CHECK_INTERVAL, MAX_ARI_CHECK_INTERVAL);
 
@@ -738,6 +718,31 @@ pub fn make_certificate_request<A: Allocator>(
     Ok(req.build())
 }
 
+/// Converts an error response and checks if the request can be retried.
+fn response_error(res: &http::Response<Bytes>) -> (RequestError, bool) {
+    let Ok(err) = deserialize_body::<resource::Problem>(res.body()) else {
+        return (RequestError::Status(res.status()), false);
+    };
+
+    let retriable = match err.kind {
+        resource::ErrorKind::RateLimited => {
+            // The server may ask us to retry in several hours or days.
+            if let Some(val) = retry_after(res).filter(|x| x > &MAX_SERVER_RETRY_INTERVAL) {
+                return (RequestError::RateLimited(val), false);
+            }
+            true
+        }
+        resource::ErrorKind::BadNonce => true,
+        _ => false,
+    };
+
+    (err.into(), retriable)
+}
+
+fn retry_after<B>(res: &http::Response<B>) -> Option<Duration> {
+    res.headers().get(http::header::RETRY_AFTER).and_then(headers::parse_retry_after)
+}
+
 /// Waits until the next retry attempt is allowed.
 async fn wait_for_retry<B>(
     res: &http::Response<B>,
@@ -747,14 +752,7 @@ async fn wait_for_retry<B>(
         return false;
     };
 
-    let retry_after = res
-        .headers()
-        .get(http::header::RETRY_AFTER)
-        .and_then(headers::parse_retry_after)
-        .unwrap_or(interval)
-        .min(MAX_SERVER_RETRY_INTERVAL);
-
-    sleep(retry_after).await;
+    sleep(retry_after(res).unwrap_or(interval).min(MAX_SERVER_RETRY_INTERVAL)).await;
     true
 }
 
