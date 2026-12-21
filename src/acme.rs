@@ -745,7 +745,17 @@ pub fn make_certificate_request<A: Allocator>(
 /// Converts an error response and checks if the request can be retried.
 fn response_error(res: &http::Response<Bytes>) -> (RequestError, bool) {
     let Ok(err) = deserialize_body::<resource::Problem>(res.body()) else {
-        return (RequestError::Status(res.status()), res.status().is_server_error());
+        let status = res.status();
+
+        if status == http::StatusCode::TOO_MANY_REQUESTS {
+            // The server may ask us to retry in several hours or days.
+            if let Some(val) = retry_after(res).filter(|x| x > &MAX_SERVER_RETRY_INTERVAL) {
+                return (RequestError::RateLimited(val), false);
+            }
+            return (RequestError::Status(status), true);
+        }
+
+        return (RequestError::Status(status), status.is_server_error());
     };
 
     let retriable = match err.kind {
