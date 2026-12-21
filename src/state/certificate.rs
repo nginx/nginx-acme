@@ -56,11 +56,6 @@ impl Default for CertificateState {
 }
 
 impl CertificateState {
-    /// Checks if the certificate was issued and can be used.
-    pub fn ready(&self) -> bool {
-        matches!(self, Self::RenewalScheduled { .. } | Self::RenewalInfoScheduled { .. })
-    }
-
     /// Checks if the certificate is due for renewal or not set.
     pub fn can_update_certificate(&self) -> bool {
         match self {
@@ -90,6 +85,11 @@ impl CertificateState {
             | CertificateState::RenewalInfoScheduled { next, .. } => Some(*next),
             _ => None,
         }
+    }
+
+    /// Returns a state with renewal scheduled immediately.
+    pub fn renew_now() -> Self {
+        CertificateState::RenewalScheduled { next: Timestamp::MIN, fails: 0 }
     }
 }
 
@@ -125,15 +125,21 @@ where
         /*
          * This method is used to copy the certificate state into a new shared zone on reload.
          *
-         * Failure to obtain a certificate may be resolved by a configuration change;
-         * thus, we forget the last error state and schedule the next attempt immediately.
+         * A configuration change may resolve an issuance or renewal error.
+         * Reset invalid and initial request states to retry immediately,
+         * while retaining any stored certificate and key.
          */
-        let (state, error) = if self.state.ready() {
-            let new_error =
-                self.error.as_ref().map(|x| new_boxed_str(x, alloc.clone())).transpose()?;
-            (self.state, new_error)
-        } else {
-            (CertificateState::default(), None)
+        let (state, error) = match self.state {
+            CertificateState::RenewalScheduled { .. }
+            | CertificateState::RenewalInfoScheduled { .. } => {
+                let new_error =
+                    self.error.as_ref().map(|x| new_boxed_str(x, alloc.clone())).transpose()?;
+                (self.state, new_error)
+            }
+            CertificateState::Invalid if !self.chain.is_empty() && !self.pkey.is_empty() => {
+                (CertificateState::renew_now(), None)
+            }
+            _ => (CertificateState::default(), None),
         };
 
         let identifier =
@@ -329,19 +335,19 @@ where
     }
 
     pub fn chain(&self) -> Option<&[u8]> {
-        if self.state.ready() {
-            return Some(&self.chain);
+        if self.chain.is_empty() {
+            return None;
         }
 
-        None
+        Some(&self.chain)
     }
 
     pub fn pkey(&self) -> Option<&[u8]> {
-        if self.state.ready() {
-            return Some(&self.pkey);
+        if self.pkey.is_empty() {
+            return None;
         }
 
-        None
+        Some(&self.pkey)
     }
 
     /// Returns ACME Renewal Info certificate identifier.
