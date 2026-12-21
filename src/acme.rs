@@ -200,15 +200,38 @@ where
     ) -> Result<http::Response<Bytes>, RequestError> {
         let (mut parts, ()) = template.body(())?.into_parts();
 
-        // Redirects re-send the request to another location.
+        // Redirects and retries re-send the request.
         debug_assert!(parts.method.is_idempotent());
 
-        for _ in 0..MAX_REDIRECTS {
+        let mut redirects = 0;
+        let mut tries = core::iter::repeat_n(DEFAULT_RETRY_INTERVAL, self.network_error_retries);
+
+        debug!(self, "sending request to {:?}", parts.uri);
+        loop {
             // The HTTP client modifies the request URI, so each hop needs a fresh copy.
             let req = http::Request::from_parts(parts.clone(), String::new());
-            let res = self.http.request(req).await?;
+
+            let res = match self.http.request(req).await {
+                Ok(res) => res,
+                Err(err) => {
+                    // TODO: limit retries to connection errors
+                    let Some(tm) = tries.next() else {
+                        return Err(err.into());
+                    };
+
+                    sleep(tm).await;
+                    debug!(self, "retrying failed request ({err})");
+                    continue;
+                }
+            };
 
             if res.status().is_redirection() {
+                redirects += 1;
+
+                if redirects >= MAX_REDIRECTS {
+                    return Err(RedirectError::TooManyRedirects.into());
+                }
+
                 let location = try_get_header(res.headers(), http::header::LOCATION)
                     .ok_or(RedirectError::MissingRedirectUri)?;
                 parts.uri =
@@ -220,14 +243,15 @@ where
                 return Ok(res);
             }
 
-            if let Ok(err) = deserialize_body::<resource::Problem>(res.body()) {
-                return Err(err.into());
+            let (err, retriable) = response_error(&res);
+
+            if retriable && wait_for_retry(&res, &mut tries).await {
+                debug!(self, "retrying failed request ({err})");
+                continue;
             }
 
-            return Err(RequestError::Status(res.status()));
+            return Err(err);
         }
-
-        Err(RedirectError::TooManyRedirects.into())
     }
 
     pub async fn post<P: AsRef<[u8]>>(
