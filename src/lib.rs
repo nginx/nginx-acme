@@ -234,7 +234,8 @@ async fn ngx_http_acme_update_certificates(amcf: &AcmeMainConfig) -> Timestamp {
                         issuer.set_invalid(err);
                         continue;
                     }
-                    Some(NewAccountError::Request(err @ RequestError::RateLimited(x))) => {
+                    Some(NewAccountError::Directory(err @ RequestError::RateLimited(x)))
+                    | Some(NewAccountError::Request(err @ RequestError::RateLimited(x))) => {
                         warn!(log, "{err} while creating account, acme issuer \"{issuer_id}\"");
                         Timestamp::now() + *x
                     }
