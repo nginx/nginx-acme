@@ -328,7 +328,13 @@ where
                 break Ok(res);
             }
 
-            let (err, retriable) = response_error(&res);
+            let (err, mut retriable) = response_error(&res);
+
+            // Boulder may not find an object it just created (letsencrypt/boulder#6549).
+            if res.status() == http::StatusCode::NOT_FOUND {
+                retriable |= matches!(&err, RequestError::Protocol(x)
+                    if x.kind == resource::ErrorKind::Malformed);
+            }
 
             if retriable && wait_for_retry(&res, &mut tries).await {
                 debug!(self, "retrying failed request ({err})");
