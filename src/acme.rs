@@ -745,7 +745,7 @@ pub fn make_certificate_request<A: Allocator>(
 /// Converts an error response and checks if the request can be retried.
 fn response_error(res: &http::Response<Bytes>) -> (RequestError, bool) {
     let Ok(err) = deserialize_body::<resource::Problem>(res.body()) else {
-        return (RequestError::Status(res.status()), false);
+        return (RequestError::Status(res.status()), res.status().is_server_error());
     };
 
     let retriable = match err.kind {
@@ -756,7 +756,7 @@ fn response_error(res: &http::Response<Bytes>) -> (RequestError, bool) {
             }
             true
         }
-        resource::ErrorKind::BadNonce => true,
+        resource::ErrorKind::BadNonce | resource::ErrorKind::ServerInternal => true,
         _ => false,
     };
 
