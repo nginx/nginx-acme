@@ -32,6 +32,7 @@ Bugfixes:
 * Certificate renewal failed on a temporary "malformed" error from
   Let's Encrypt.
 * Reduced shared memory usage of tls-alpn-01 challenges.
+* An issued certificate was not used if renewal failed with a permanent error.
 
 ## 0.4.2 (November 9, 2026)
 
