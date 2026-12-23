@@ -166,17 +166,24 @@ sub peer_certificate {
 sub wait_certificate {
 	my ($self, $cert, %extra) = @_;
 
-	my $file = File::Spec->catfile($self->{'state'},
-		'{www.,}' . $cert . '*.crt');
-
-	my $timeout = ($extra{'timeout'} // 20) * 5;
+	my @certs = ref($cert) eq 'ARRAY' ? @{$cert} : ($cert);
+	my $timeout = $extra{'timeout'} // (20 * @certs);
 	my @found;
 
-	for (1 .. $timeout) {
-		return @found if scalar(@found = glob $file);
+	Test::Nginx::log_core('ACME: waiting for ' . join(', ', @certs));
+
+	foreach (@certs) {
+		$_ = File::Spec->catfile($self->{'state'},
+			'{www.,}' . $_ . '-*.crt');
+	}
+
+	for (1 .. $timeout * 5) {
+		@certs = grep { my @m = glob; push(@found, @m); !@m; } @certs;
+		return @found unless @certs;
 		select undef, undef, undef, 0.2;
 	}
 
+	Test::More::diag('Failed to wait for ' . join(', ', @certs));
 	return;
 }
 
