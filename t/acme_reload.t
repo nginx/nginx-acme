@@ -133,14 +133,25 @@ port(8980, socket => 1)->close();
 $t->run_daemon(\&Test::Nginx::ACME::acme_test_daemon, $t, $acme);
 $t->waitforsocket('127.0.0.1:' . $acme->port());
 
-$t->write_file('nginx.conf', $t->read_file('nginx-initial.conf'));
+# Certificate request may fail on these platforms after loading the module
+# because of a connection acceptance race with old worker processes.
+my $initial = ($^O eq 'darwin' or $^O eq 'solaris') ? 'acme' : 'initial';
+
+$t->write_file('nginx.conf', $t->read_file("nginx-$initial.conf"));
 $t->write_file('index.html', 'SUCCESS');
 $t->plan(9)->run();
 
 ###############################################################################
 
+my $reloads = 0;
+
+SKIP: {
+skip 'see nginx-acme#257', 1 if $initial eq 'acme';
+
 $t->write_file('nginx.conf', $t->read_file('nginx-acme.conf'));
-ok(reload($t, 1), 'enable module - 1');
+ok(reload($t), 'enable module - 1');
+
+}
 
 my ($cert) = $acme->wait_certificate('example.test') or die "no certificate";
 
@@ -153,7 +164,7 @@ rename("$d/account.key", "$d/account.key_moved");
 # requires noreuse zone inheritance
 rename($cert, $cert . '_moved') if $t->has_version('1.27.3');
 
-ok(reload($t, 2), 'reload');
+ok(reload($t), 'reload');
 ok(!-f "$d/account.key", 'account key reused');
 
 like(get('example.test'), qr/SUCCESS/, 'request - 2');
@@ -163,7 +174,7 @@ like(get('example.test'), qr/SUCCESS/, 'request - 2');
 # the test result.
 
 $t->write_file('nginx.conf', $t->read_file('nginx-initial.conf'));
-ok(reload($t, 3), 'disable module');
+ok(reload($t), 'disable module');
 
 is(get('example.test'), undef, 'no ssl listener');
 
@@ -174,7 +185,7 @@ rename("$d/account.key_moved", "$d/account.key");
 rename($cert . '_moved', $cert) if $t->has_version('1.27.3');
 
 $t->write_file('nginx.conf', $t->read_file('nginx-acme.conf'));
-ok(reload($t, 4), 'enable module - 2');
+ok(reload($t), 'enable module - 2');
 
 like(get('example.test'), qr/SUCCESS/, 'request - 3');
 
@@ -192,13 +203,16 @@ sub get {
 }
 
 sub reload {
-	my ($t, $exp) = @_;
+	my ($t) = @_;
 
 	$t->reload();
 
+	$reloads += 1;
+
 	for (1 .. 30) {
-		my @count = $t->read_file('error.log') =~ /exited with code/g;
-		return 1 if @count == $exp;
+		my @count = $t->read_file('error.log') =~
+			/worker process \d+ exited with code/g;
+		return 1 if @count == $reloads;
 		select undef, undef, undef, 0.2;
 	}
 }
