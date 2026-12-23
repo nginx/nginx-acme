@@ -56,9 +56,14 @@ jobs:
       matrix:
         os:
           - name: FreeBSD
-            version: "15.1"
+            version: "15.2"
+            architecture: "x86_64"
           - name: NetBSD
-            version: "11.0"
+            version: "11.1"
+            architecture: "x86_64"
+          - name: NetBSD
+            version: "11.1"
+            architecture: "i386"
         nginx-ref:
           - master
         build:
@@ -86,8 +91,8 @@ jobs:
             objs-*/**/ngx-debug
             objs-*/**/ngx-release
             target/
-          key: ${{ matrix.os.name }}-nginx-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ matrix.os.name }}-nginx-
+          key: ${{ matrix.os.name }}-${{ matrix.os.architecture }}-nginx-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ matrix.os.name }}-${{ matrix.os.architecture }}-nginx-
 
       - name: CPU count
         shell: bash
@@ -96,8 +101,8 @@ jobs:
           echo CPU_COUNT="$CPU_COUNT" >> "$GITHUB_ENV"
           echo PARALLEL="-j $CPU_COUNT" >> "$GITHUB_ENV"
 
-      - name: start ${{ matrix.os.name }} ${{ matrix.os.version }} VM
-        uses: cross-platform-actions/action@82668f1fbd89d9c99487604f822cbf6716f124d3 # v1.7.0
+      - name: start VM
+        uses: cross-platform-actions/action@db61eca8a6cb4d8310b1822dc596b86eac820d4e # v1.9.0
         with:
           environment_variables: ${{ env.FORWARD_ENV }} CPU_COUNT
           operating_system: ${{ matrix.os.name }}
