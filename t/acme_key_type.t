@@ -158,11 +158,10 @@ $t->plan(5)->run();
 
 ###############################################################################
 
-$acme->wait_certificate('default.example.test') or die "no certificate";
-$acme->wait_certificate('ecdsa.example.test') or die "no certificate";
-$acme->wait_certificate('ecdsa521.example.test') or die "no certificate";
-$acme->wait_certificate('rsa.example.test') or die "no certificate";
-$acme->wait_certificate('rsa4096.example.test') or die "no certificate";
+$acme->wait_certificate([
+	'default.example.test', 'ecdsa.example.test', 'ecdsa521.example.test',
+	'rsa.example.test', 'rsa4096.example.test'
+]) or die "no certificate";
 
 is(get('default.example.test'), 'ecdsa384', 'default key alg and size');
 is(get('ecdsa.example.test'), 'ecdsa384', 'key=ecdsa (default size)');
